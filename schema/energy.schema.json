@@ -28,7 +28,7 @@
       "properties": {
         "model_name": {"type": "string"},
         "params_b": {"type": ["number", "null"]},
-        "precision": {"type": "string", "enum": ["FP16", "NF4", "INT8"]},
+        "precision": {"type": "string", "enum": ["FP16", "NF4", "INT8", "Q4_0"]},
         "batch_size": {"type": "integer", "minimum": 1},
         "context_length": {"type": "integer"},
         "decoding": {"type": "string", "enum": ["greedy", "sampling"], "description": "decode strategy. Protocol v1.1 core is greedy (do_sample=false); sampling decoding is a 4.8 MAY and must be labelled separately (tools/validate.py refuses it for v1.1-core)."}
