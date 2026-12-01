@@ -126,6 +126,8 @@ Ask **Watt** — a WorkBuddy expert built on the same measured dataset this cont
 - **Paper** (SSRN #6854700): *Weight-Only Quantization Does Not Always Save Energy…* (preprint; journal version under review at JSS)
 - **Container (this repo) software DOI**: `10.5281/zenodo.24707137` (release `schema-1.3-r7`; concept DOI `10.5281/zenodo.23974825` always resolves to the latest version)
 - **Main dataset DOI**: `10.5281/zenodo.19647290` (source of no-GPU reference values)
+- **Dataset v1.2.0 DOI**: `10.5281/zenodo.24709376` (measurement-basis labels, per-run records and table/figure scripts; concept DOI `10.5281/zenodo.19647289` resolves to the latest version)
+- **L0 records deposit**: `10.5281/zenodo.24709161` (version `10.5281/zenodo.24709162`) — the full retro-fitted L0 record set and its source-trace manifest live in the deposit; this repo keeps only the illustrative example pair (`examples/accepted-trace/` vs `examples/rejected-tampered-trace/`)
 - **RTX 4090 (Ada) deep dive DOI**: `10.5281/zenodo.22037483` (three sessions; the 2026-08-19 one pairs energy with perplexity)
 - **RTX 5090 (Blackwell) deep dive DOI**: `10.5281/zenodo.22855133` (four precisions, cross-restart repeatability)
 - **Code**: https://github.com/hongping-zh/ecocompute-ai
