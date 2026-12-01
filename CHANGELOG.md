@@ -2,14 +2,19 @@
 
 Release history of the ecocompute-energy MLCube. Tags follow `schema-1.3-rN`
 (the release train); the in-report `l0_revision` field tracks the L0 sampler
-revision separately (e.g. this release ships `1.3-r7` L0 fields — see r6 below).
+revision separately (e.g. the r6 release shipped `1.3-r7` L0 fields; the
+r7 tag carries them forward).
 
 Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
-## Unreleased (main, post-r6)
+## schema-1.3-r7 (2026-11-30)
 
+- **Q4_0 joins the `workload.precision` enum.** Protocol §4.8 admits
+  non-bitsandbytes quantization labels; the schema enum catches up, first
+  needed by the llama.cpp L0 records. One-line schema change —
+  `tools/validate.py` is untouched by it, and all 180 tests pass unchanged.
 - **4.7.5 co-location gate — path escape closed.** An absolute `files[].file`
   path (or any `..` segment) used to bypass the "sidecar sits next to the
   report" contract: pathlib drops the report directory when the right operand
@@ -18,9 +23,10 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   now rejects any escaping reference (Posix/Windows absolute, drive-anchored,
   or `..` segment) as a §4.7.5 violation, ungated by a declared digest, before
   the first byte is read. This is the upstream counterpart of the bundle
-  validator's §4.7.4.1 check. `tools/validate.py`'s hash therefore moves on
-  main; the schema is unchanged, and the pins in `TECHNICAL.md` still describe
-  the schema-1.3-r6 release tree.
+  validator's §4.7.4.1 check. Both files' pins move with this release; see
+  TECHNICAL.md ("Pinned artifacts") for the r7 hashes.
+- **`data/coverage_matrix.csv`.** A byte snapshot of the site's published
+  coverage matrix, so the site's cells recompute offline.
 
 ## schema-1.3-r6 (2026-11-24)
 

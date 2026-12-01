@@ -29,8 +29,9 @@ python3 entrypoint.py energy_estimate --dry_run \
 
 ## L0 verifiability example pair (`accepted-trace/` vs `rejected-tampered-trace/`)
 
-`accepted-trace/` pairs an L0 report with its real sidecar CSV (digest matches,
-integral re-derives the headline bit-for-bit); `rejected-tampered-trace/` is the
+`accepted-trace/` pairs an L0 report with its real sidecar CSV (digest matches;
+the integral re-derives the headline exactly, after the documented `%.3f`
+timestamp rounding); `rejected-tampered-trace/` is the
 same pair with one watt value changed in the CSV. Validate both from this
 directory and see the validator recompute clauses catch the tampering:
 

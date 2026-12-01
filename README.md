@@ -53,7 +53,7 @@ bash quickstart.sh
 **What you get:**
 - `ecocompute-out/energy.json` — your measurement (NVML energy, throughput, perplexity)
 - A link to overlay your point on the published crossover curve at [quantenergy.tech](https://quantenergy.tech/?tab=run)
-- Supply-chain guarantees: checksummed script, non-root container; SBOM release asset (r3 and r6 ship one; r4/r5 did not — regenerate per release, see CONTRIBUTING)
+- Supply-chain guarantees: checksummed script, non-root container; SBOM release asset (r3, r6 and r7 ship one; r4/r5 did not — regenerate per release, see CONTRIBUTING)
 
 **Time:** ~57 minutes first run (downloads), ~2 minutes repeat runs (all cached).
 
@@ -123,13 +123,13 @@ Ask **Watt** — a WorkBuddy expert built on the same measured dataset this cont
 ## Provenance
 
 - **Tool**: https://quantenergy.tech
-- **Paper** (SSRN #6854700): *Weight-Only Quantization Does Not Always Save Energy…* (preprint)
-- **Container (this repo) software DOI**: `10.5281/zenodo.23974826` (release `schema-1.3-r6`; concept DOI `10.5281/zenodo.23974825` always resolves to the latest version)
+- **Paper** (SSRN #6854700): *Weight-Only Quantization Does Not Always Save Energy…* (preprint; journal version under review at JSS)
+- **Container (this repo) software DOI**: `10.5281/zenodo.24495693` (release `schema-1.3-r6`; concept DOI `10.5281/zenodo.23974825` always resolves to the latest version)
 - **Main dataset DOI**: `10.5281/zenodo.19647290` (source of no-GPU reference values)
 - **RTX 4090 (Ada) deep dive DOI**: `10.5281/zenodo.22037483` (three sessions; the 2026-08-19 one pairs energy with perplexity)
 - **RTX 5090 (Blackwell) deep dive DOI**: `10.5281/zenodo.22855133` (four precisions, cross-restart repeatability)
 - **Code**: https://github.com/hongping-zh/ecocompute-ai
-- **Schema lineage**: the energy-report schema was shaped through public engagement with the MLCommons community on standardizing inference energy metrics ([MLPerf Inference #2558](https://github.com/mlcommons/inference/issues/2558)) — the phase-recording (`measurement.window`) and thermal-state fields in schema 1.3 came out of that exchange. Revision 1.3-r7 adds the L0 verifiability fields to power-trace sidecars (`sha256`/`bytes`/`sample_window`/`integral`): the dedicated sampler's own CSV re-derives the reported energy bit-for-bit — see [TECHNICAL.md](TECHNICAL.md) and the runnable pair in `examples/accepted-trace/` vs `examples/rejected-tampered-trace/`
+- **Schema lineage**: the energy-report schema was shaped through public engagement with the MLCommons community on standardizing inference energy metrics ([MLPerf Inference #2558](https://github.com/mlcommons/inference/issues/2558)) — the phase-recording (`measurement.window`) and thermal-state fields in schema 1.3 came out of that exchange. The 1.3-r7 L0 verifiability fields on power-trace sidecars (`sha256`/`bytes`/`sample_window`/`integral`) shipped with the r6 release; the `schema-1.3-r7` tag adds Q4_0 precision and the §4.7.5 co-location gate. The dedicated sampler's own CSV re-derives the reported energy exactly, after the documented `%.3f` timestamp rounding (the whole-run stream reproduces its window only up to sampling-phase noise, ~2%) — see [TECHNICAL.md](TECHNICAL.md) and the runnable pair in `examples/accepted-trace/` vs `examples/rejected-tampered-trace/`
 
 ---
 
