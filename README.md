@@ -95,9 +95,11 @@ Most "green AI" claims rest on throughput or memory savings, not energy. A quant
 - **Researchers** validating energy claims before deployment
 - **MLOps teams** comparing quantization strategies on their hardware
 - **Sustainability auditors** checking "green AI" marketing against measurements
-- **Contributors** extending the dataset with independent replications
+- **Contributors** extending the dataset with community runs on hardware we don't own (external observations)
 
 **Real-world example:** A contributor ran TinyLlama-1.1B NF4 on an RTX 3050 Ti Laptop. The perplexity matched our RTX 4090 measurement to four decimals; the energy number did not — and that contrast is the reason this project exists. → [Submission](https://github.com/hongping-zh/ecocompute-mlcube/issues/15)
+
+Listed in the Green Software Foundation's [awesome-green-software](https://github.com/Green-Software-Foundation/awesome-green-software) catalog (AI — Energy).
 
 ---
 
