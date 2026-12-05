@@ -9,6 +9,26 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
+## Unreleased
+
+- **`tools/doctor.py` — one command, plain-language prerequisite diagnosis.**
+  Checks python version, NVML bindings, GPU visibility, driver, per-device
+  MIG mode / power limit / SM+memory clocks, free VRAM against the smallest
+  reference model, Docker, and the HuggingFace cache. Every check degrades
+  to a message, never a traceback; exit 0 ready, 1 not ready, 2 the doctor
+  itself is broken. MIG enabled draws a loud warning — NVML samples are per
+  MIG instance and not comparable with whole-GPU runs, and the report has no
+  field for the instance identity yet (candidate for the next schema
+  revision, not this one).
+- **`tools/demo.py` — the verification story on CPU, in seconds.** No GPU,
+  no torch, no model download (jsonschema only, the validator's own
+  dependency): runs the validator over the two shipped example reports and
+  asserts the §4.7.5/§4.7.6 re-computation clauses are quiet on the intact
+  record and fire on the tampered one. Exit 1 means a validator regression —
+  the demo is built to be able to fail, not to wave everything through.
+- Both are new files; the schema and `tools/validate.py` are untouched, so
+  no pinned hash moves. Six tests in `tests/test_doctor_demo.py` (186 total).
+
 ## schema-1.3-r7 (2026-11-30)
 
 - **Q4_0 joins the `workload.precision` enum.** Protocol §4.8 admits

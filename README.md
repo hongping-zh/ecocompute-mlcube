@@ -57,6 +57,19 @@ bash quickstart.sh
 
 **Time:** ~57 minutes first run (downloads), ~2 minutes repeat runs (all cached).
 
+**No GPU handy? Two commands work anywhere (CPU only, from a clone of this repo):**
+
+```bash
+# Prerequisites check in plain language: GPU, NVML, MIG, VRAM, Docker, model cache
+python tools/doctor.py
+
+# The verification story in seconds: recompute a shipped record's digest and
+# integral, and watch the tampered one get caught
+python tools/demo.py
+```
+
+`doctor` tells you exactly why a measurement cannot run yet, with fixable messages ("NVML bindings not installed — `pip install nvidia-ml-py`", "MIG is enabled — samples are per MIG instance, not comparable with whole-GPU runs"); `demo` runs the validator over the two shipped example reports and shows the §4.7.5/§4.7.6 re-computation clauses firing on exactly the tampered one — the same recomputation the paper's Section 3.8 performs on archived records.
+
 👉 **[Full quickstart guide →](QUICKSTART.md)**
 
 ### Batch > 1 (Offline scenario)
