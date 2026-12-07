@@ -1,24 +1,30 @@
-# EcoCompute Energy Methodology — MLCube
+# Does quantization actually save energy? Measure it on your GPU.
+
+**EcoCompute** is an open-source [MLCube](https://mlcommons.org/en/mlcube/) container plus 360+ measured configurations across 4 GPU architectures (Turing, Ampere, Ada, Blackwell; n = 2, direct NVML). Run it in 3 commands — or on a free Colab T4, no local GPU needed — and see where YOUR measurement falls on the published crossover curve.
+
+**[▶ Run in Colab (free T4)](https://colab.research.google.com/github/hongping-zh/quant-energy/blob/main/notebooks/ecocompute-measure.ipynb)** ·
+**[3-command GPU run →](#quick-start--3-commands)** ·
+**[Read the evidence →](#what-we-found)**
 
 [![CI](https://github.com/hongping-zh/ecocompute-mlcube/actions/workflows/ci.yml/badge.svg)](https://github.com/hongping-zh/ecocompute-mlcube/actions/workflows/ci.yml)
 [![Protocol](https://img.shields.io/badge/validator-protocol--conformant%20reachable-brightgreen)](https://github.com/hongping-zh/ecocompute-mlcube/issues/29)
 [![Release](https://img.shields.io/github/v/release/hongping-zh/ecocompute-mlcube)](https://github.com/hongping-zh/ecocompute-mlcube/releases/latest)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.19647290.svg)](https://doi.org/10.5281/zenodo.19647290)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24709376.svg)](https://doi.org/10.5281/zenodo.24709376)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23974825.svg)](https://doi.org/10.5281/zenodo.23974825)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![HuggingFace](https://img.shields.io/badge/%F0%9F%A4%97%20HuggingFace-Dataset-yellow)](https://huggingface.co/datasets/hongpingzhang/ecocompute-energy-efficiency)
 
-**Challenge "quantize everything = green" with real energy measurements.**
+**Proof, not promises:**
+✅ [2 community runs — external observations on RTX 3050 Ti and V100S](#acknowledgments) ·
+✅ [Listed in the GSF awesome-green-software curated list (AI — Energy)](https://github.com/Green-Software-Foundation/awesome-green-software) ·
+✅ Reflected in the Hugging Face Optimum docs ·
+✅ [Schema lineage from the public MLCommons discussion (#2558)](https://github.com/mlcommons/inference/issues/2558)
 
 ![The quantization energy crossover curve](assets/crossover_curve.png)
 
-*NF4 / INT8 / FP8 energy per token relative to FP16 at batch size 1, measured across 4 GPU architectures. Curves above the dashed baseline mean quantization **costs** energy — the crossover where they drop below it moves with model size, hardware, and library version. Data: [EcoCompute Benchmark Dataset v1.1.0](https://doi.org/10.5281/zenodo.19647290).*
+*NF4 / INT8 / FP8 energy per token relative to FP16 at batch size 1, measured across 4 GPU architectures. Curves above the dashed baseline mean quantization **costs** energy — the crossover where they drop below it moves with model size, hardware, and library version. Data: [EcoCompute Benchmark Dataset v1.2.0](https://doi.org/10.5281/zenodo.24709376).*
 
-360+ configurations across 4 GPU architectures (Turing, Ampere, Ada, Blackwell).  
-Run in 3 commands. See where YOUR measurement falls on the crossover curve.
-
-> ⭐ **Star this repo if**: You care about honest energy claims in LLM inference,  
-> or want to challenge "quantization always saves power" with real measurements.
+Challenges "quantize everything = green" with real measurements — see [What we found](#what-we-found).
 
 ---
 
@@ -40,8 +46,8 @@ Every report the CLI emits is machine-checked against Protocol v1.1 (`tools/vali
 
 ```bash
 # 1. Download the script from an immutable release
-curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.3-r6/quickstart.sh
-curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.3-r6/SHA256SUMS
+curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.3-r7/quickstart.sh
+curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.3-r7/SHA256SUMS
 
 # 2. Verify checksum
 sha256sum -c SHA256SUMS
@@ -171,6 +177,8 @@ Ask **Watt** — a WorkBuddy expert built on the same measured dataset this cont
 → **[quantenergy.tech](https://quantenergy.tech)** for the full dataset
 
 ---
+
+> ⭐ **If this saved you from a quantization mistake — or caught one you nearly shipped — star it.** Stars are how the next person finds it.
 
 ## License
 

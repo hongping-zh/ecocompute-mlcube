@@ -16,8 +16,10 @@ body:
       description: One line per fact, in this order.
       placeholder: |
         GPU: NVIDIA GeForce RTX 3050 Ti Laptop GPU (ampere)
+        driver / CUDA: 550.x / 12.4
         model: TinyLlama/TinyLlama-1.1B-Chat-v1.0 (1.1B)
         precision: NF4
+        batch size: 1
         ΔE vs FP16: -16.2%
         basis: measured
         independent trials (n): 1
