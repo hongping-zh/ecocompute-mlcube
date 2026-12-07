@@ -1,6 +1,6 @@
 # Does quantization actually save energy? Measure it on your GPU.
 
-**EcoCompute** is an open-source [MLCube](https://mlcommons.org/en/mlcube/) container plus 360+ measured configurations across 4 GPU architectures (Turing, Ampere, Ada, Blackwell; n = 2, direct NVML). Run it in 3 commands — or on a free Colab T4, no local GPU needed — and see where YOUR measurement falls on the published crossover curve.
+**EcoCompute** is an open-source [MLCube](https://mlcommons.org/en/mlcube/) container plus 360+ measured configurations across 4 GPU architectures (Turing, Ampere, Ada, Blackwell; mostly n = 2, direct NVML). Run it in 3 commands — or on a free Colab T4, no local GPU needed — and see where YOUR measurement falls on the published crossover curve.
 
 **[▶ Run in Colab (free T4)](https://colab.research.google.com/github/hongping-zh/quant-energy/blob/main/notebooks/ecocompute-measure.ipynb)** ·
 **[3-command GPU run →](#quick-start--3-commands)** ·
@@ -15,7 +15,7 @@
 [![HuggingFace](https://img.shields.io/badge/%F0%9F%A4%97%20HuggingFace-Dataset-yellow)](https://huggingface.co/datasets/hongpingzhang/ecocompute-energy-efficiency)
 
 **Proof, not promises:**
-✅ [2 community runs — external observations on RTX 3050 Ti and V100S](#acknowledgments) ·
+✅ [2 external contributors · 4 runs — external observations on RTX 3050 Ti and V100S](#acknowledgments) ·
 ✅ [Listed in the GSF awesome-green-software curated list (AI — Energy)](https://github.com/Green-Software-Foundation/awesome-green-software) ·
 ✅ Reflected in the Hugging Face Optimum docs ·
 ✅ [Schema lineage from the public MLCommons discussion (#2558)](https://github.com/mlcommons/inference/issues/2558)
@@ -158,8 +158,8 @@ Ask **Watt** — a WorkBuddy expert built on the same measured dataset this cont
 
 ## Acknowledgments
 
-- **@gkgoing** — first independent replication (2026-08): TinyLlama-1.1B NF4 on RTX 3050 Ti Laptop. [Submission →](https://github.com/hongping-zh/ecocompute-mlcube/issues/15)
-- **@OliverYanghoo** — first Volta-generation replication (2026-11): three protocol-conformant measurements on Tesla V100S-PCIE-32GB — TinyLlama-1.1B ([#42](https://github.com/hongping-zh/ecocompute-mlcube/issues/42)), Qwen2.5-3B ([#43](https://github.com/hongping-zh/ecocompute-mlcube/issues/43)), Qwen2.5-7B ([#44](https://github.com/hongping-zh/ecocompute-mlcube/issues/44)) — plus the V100S card-name regex bug report behind the `gpu_arch auto` fix. Acknowledgment-only listing, at his request.
+- **@gkgoing** — first community replication submission (external observation, 2026-08): TinyLlama-1.1B NF4 on RTX 3050 Ti Laptop. [Submission →](https://github.com/hongping-zh/ecocompute-mlcube/issues/15)
+- **@OliverYanghoo** — first Volta-generation community runs (external observations, 2026-11): three protocol-conformant measurements on Tesla V100S-PCIE-32GB — TinyLlama-1.1B ([#42](https://github.com/hongping-zh/ecocompute-mlcube/issues/42)), Qwen2.5-3B ([#43](https://github.com/hongping-zh/ecocompute-mlcube/issues/43)), Qwen2.5-7B ([#44](https://github.com/hongping-zh/ecocompute-mlcube/issues/44)) — plus the V100S card-name regex bug report behind the `gpu_arch auto` fix. Acknowledgment-only listing, at his request.
 - **@amarjithkumar2007-wq** — AMD GPU (ROCm) detection and fallback (PR #20); context_length applied in measurement path (PR #22); mock-tested ROCm power/temperature telemetry sampler (PR #31) — now co-author on the container's software record.
 - **@yesheng-oss** — backend contribution guide (PR #21): documents how to add llama.cpp, vLLM, or TensorRT-LLM.
 
