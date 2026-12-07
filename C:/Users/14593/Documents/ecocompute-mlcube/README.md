@@ -1,0 +1,192 @@
+# Does quantization actually save energy? Measure it on your GPU.
+
+**EcoCompute** is an open-source [MLCube](https://mlcommons.org/en/mlcube/) container plus 360+ measured configurations across 4 GPU architectures (Turing, Ampere, Ada, Blackwell; n = 2, direct NVML). Run it in 3 commands — or on a free Colab T4, no local GPU needed — and see where YOUR measurement falls on the published crossover curve.
+
+**[▶ Run in Colab (free T4)](https://colab.research.google.com/github/hongping-zh/quant-energy/blob/main/notebooks/ecocompute-measure.ipynb)** ·
+**[3-command GPU run →](#quick-start--3-commands)** ·
+**[Read the evidence →](#what-we-found)**
+
+[![CI](https://github.com/hongping-zh/ecocompute-mlcube/actions/workflows/ci.yml/badge.svg)](https://github.com/hongping-zh/ecocompute-mlcube/actions/workflows/ci.yml)
+[![Protocol](https://img.shields.io/badge/validator-protocol--conformant%20reachable-brightgreen)](https://github.com/hongping-zh/ecocompute-mlcube/issues/29)
+[![Release](https://img.shields.io/github/v/release/hongping-zh/ecocompute-mlcube)](https://github.com/hongping-zh/ecocompute-mlcube/releases/latest)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24709376.svg)](https://doi.org/10.5281/zenodo.24709376)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23974825.svg)](https://doi.org/10.5281/zenodo.23974825)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![HuggingFace](https://img.shields.io/badge/%F0%9F%A4%97%20HuggingFace-Dataset-yellow)](https://huggingface.co/datasets/hongpingzhang/ecocompute-energy-efficiency)
+
+**Proof, not promises:**
+✅ [2 community runs — external observations on RTX 3050 Ti and V100S](#acknowledgments) ·
+✅ [Listed in the GSF awesome-green-software curated list (AI — Energy)](https://github.com/Green-Software-Foundation/awesome-green-software) ·
+✅ Reflected in the Hugging Face Optimum docs ·
+✅ [Schema lineage from the public MLCommons discussion (#2558)](https://github.com/mlcommons/inference/issues/2558)
+
+![The quantization energy crossover curve](assets/crossover_curve.png)
+
+*NF4 / INT8 / FP8 energy per token relative to FP16 at batch size 1, measured across 4 GPU architectures. Curves above the dashed baseline mean quantization **costs** energy — the crossover where they drop below it moves with model size, hardware, and library version. Data: [EcoCompute Benchmark Dataset v1.2.0](https://doi.org/10.5281/zenodo.24709376).*
+
+Challenges "quantize everything = green" with real measurements — see [What we found](#what-we-found).
+
+---
+
+## What is this?
+
+A **supplemental energy-methodology container** for LLM inference. It measures the *energy* of one configuration — `(GPU × model × precision × batch)` — with direct on-device **NVML** power sampling, and writes an `energy.json` report whose fields align with **MLCommons-style inference energy reporting**.
+
+**This is not a certified benchmark.** It's a reproducible measurement tool that packages the same inputs as the EcoCompute [`/v1/estimate`](https://quantenergy.tech) API as a portable [MLCube](https://mlcommons.org/en/mlcube/)-compatible container.
+
+Every report the CLI emits is machine-checked against Protocol v1.1 (`tools/validate.py`, verdict ladder: `schema-valid` → `protocol-conformant` → `dataset-eligible`). Since [#29](https://github.com/hongping-zh/ecocompute-mlcube/issues/29) the container's own measured reports reach `protocol-conformant` — the validator's rules and the tool's output are in lockstep. That lockstep is an author self-test, not an independent verification — the same validator, by the same author, checks our reports and yours; an independently implemented checker is the follow-up that would tell them apart (see [TECHNICAL.md](TECHNICAL.md), "Certificates, not proofs"). A reusable [GitHub Action](.github/actions/validate-report/action.yml) wraps the same check for replication repos: three lines in your workflow validate `energy.json`, no Docker and no GPU required.
+
+![The differential power bench](assets/bench.png)
+
+*The differential method in one picture: an [interactive isometric diagram](https://quantenergy.tech/bench/) — two measurement arms, a chart recorder plotting live power. The demo session is illustrative of a 7B-class run on RTX 4090, calibrated to the measured ada / NF4 / 7.0B grid cell (-33.7%, n=2; a byte snapshot of the site's matrix ships in `data/coverage_matrix.csv`, so the cells recompute offline): right of Ada's ~3.7B break-even, where NF4 saves energy. Left of the break-even the same comparison costs energy (the 1.1B cell reads +18.4%) — that size-dependent flip is the "What we found" finding below. The interactive page is one self-contained file, works offline.*
+
+---
+
+## Quick start — 3 commands
+
+```bash
+# 1. Download the script from an immutable release
+curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.3-r7/quickstart.sh
+curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.3-r7/SHA256SUMS
+
+# 2. Verify checksum
+sha256sum -c SHA256SUMS
+
+# 3. Run (auto-detects Docker vs native)
+bash quickstart.sh
+```
+
+**What you get:**
+- `ecocompute-out/energy.json` — your measurement (NVML energy, throughput, perplexity)
+- A link to overlay your point on the published crossover curve at [quantenergy.tech](https://quantenergy.tech/?tab=run)
+- Supply-chain guarantees: checksummed script, non-root container; SBOM release asset (r3, r6 and r7 ship one; r4/r5 did not — regenerate per release, see CONTRIBUTING)
+
+**Time:** ~57 minutes first run (downloads), ~2 minutes repeat runs (all cached).
+
+**No GPU handy? Two commands work anywhere (CPU only, from a clone of this repo):**
+
+```bash
+# Prerequisites check in plain language: GPU, NVML, MIG, VRAM, Docker, model cache
+python tools/doctor.py
+
+# The verification story in seconds: recompute a shipped record's digest and
+# integral, and watch the tampered one get caught
+python tools/demo.py
+```
+
+`doctor` tells you exactly why a measurement cannot run yet, with fixable messages ("NVML bindings not installed — `pip install nvidia-ml-py`", "MIG is enabled — samples are per MIG instance, not comparable with whole-GPU runs"); `demo` runs the validator over the two shipped example reports and shows the §4.7.5/§4.7.6 re-computation clauses firing on exactly the tampered one — the same recomputation the paper's Section 3.8 performs on archived records.
+
+👉 **[Full quickstart guide →](QUICKSTART.md)**
+
+### Batch > 1 (Offline scenario)
+
+The default run is batch 1 (SingleStream). For Offline runs, pass `--batch_size 32` or swap in the ready-made parameter set:
+
+```bash
+bash quickstart.sh -- --parameters_file parameters/bert_bs32.yaml
+```
+
+Two things change in `energy.json`: `scenario` becomes `Offline`, and the report gains a `tokens_per_run_note` — `tokens_per_run` counts **per sequence**, so each decode iteration generates `tokens_per_run × batch_size` tokens in total (`tokens_generated` records that total; `energy_per_token_mj` is amortized over it).
+
+**Protocol status (deliberate):** batch sizes other than 1 are a protocol §4.8 MAY, labelled separately. `tools/validate.py --profile v1.1-core` will flag `batch_size != 1` (§3.1) — an Offline report can be schema-valid and honest, but it does not qualify for the v1.1-core profile. That is by design, not a gap: the core profile is the comparability floor, Offline runs are supplemental.
+
+---
+
+## Why this matters
+
+### The problem
+Most "green AI" claims rest on throughput or memory savings, not energy. A quantization that halves joules but wrecks model quality isn't a win — but without measuring both, you can't tell.
+
+### What we found
+- **NF4 crossover is hardware-dependent**: saves energy at 7B on Ada, costs energy at 3B on Blackwell (with bitsandbytes 0.45). The break-even point moved from ≈4.8B to below 3B after a library update (bitsandbytes 0.50.2) — **even the version number matters**.
+- **INT8 often costs energy**: +55% to +256% on consumer GPUs, with negligible perplexity damage. The problem is speed, not accuracy.
+- **FP8 is two different failures**: weight-only degrades with size (+187% to +816%), dynamic-activation degrades the other way (+323% to +83%). Saying "FP8 energy" without naming the code path is meaningless.
+
+### What you can do
+1. **Run your own measurement** — 3 commands, any NVIDIA GPU
+2. **Compare with published data** — overlay your point on the crossover curve
+3. **Submit your replication** — agree or disagree, publish at [quantenergy.tech/replications](https://quantenergy.tech/replications/#submit)
+
+---
+
+## Who uses this?
+
+- **Researchers** validating energy claims before deployment
+- **MLOps teams** comparing quantization strategies on their hardware
+- **Sustainability auditors** checking "green AI" marketing against measurements
+- **Contributors** extending the dataset with community runs on hardware we don't own (external observations)
+
+**Real-world example:** A contributor ran TinyLlama-1.1B NF4 on an RTX 3050 Ti Laptop. The perplexity matched our RTX 4090 measurement to four decimals; the energy number did not — and that contrast is the reason this project exists. → [Submission](https://github.com/hongping-zh/ecocompute-mlcube/issues/15)
+
+Listed in the Green Software Foundation's [awesome-green-software](https://github.com/Green-Software-Foundation/awesome-green-software) catalog (AI — Energy).
+
+---
+
+## Want the decision, not the measurement?
+
+Ask **Watt** — a WorkBuddy expert built on the same measured dataset this container produces. Give it a GPU, a model size and an accuracy target, and it answers whether NF4/INT8 will raise or lower your inference energy, with a provenance label (`measured` / `interpolated` / `estimated`), a confidence rating and the boundary conditions. It says "no data" rather than guessing.
+
+→ **[Ask Watt in WorkBuddy](https://quantenergy.tech/watt/?utm_source=github&utm_medium=readme&utm_campaign=watt-launch&utm_content=ecocompute-mlcube)**
+
+---
+
+## Documentation
+
+| Document | What's in it |
+|---|---|
+| **[QUICKSTART.md](QUICKSTART.md)** | Complete setup guide, Docker vs native, AutoDL/vast.ai, common overrides, running from source |
+| **[TECHNICAL.md](TECHNICAL.md)** | JSON schema, validation, protocol conformance, backend contribution guide, reproducible builds |
+| **[docs/backends.md](docs/backends.md)** | How to add llama.cpp, vLLM, or TensorRT-LLM as inference engines (interface defined; only the CI fake engine is wired today) |
+| **[GPU 能耗测量入门 (Tutorials, 中文) →](https://cloud.tencent.com/developer/column/109571)** | Hands-on article series: from reading watts to a reproducible measurement protocol — continuously updated |
+
+---
+
+## Provenance
+
+- **Tool**: https://quantenergy.tech
+- **Paper** (SSRN #6854700): *Weight-Only Quantization Does Not Always Save Energy…* (preprint; journal version under review at JSS)
+- **Container (this repo) software DOI**: `10.5281/zenodo.24707137` (release `schema-1.3-r7`; concept DOI `10.5281/zenodo.23974825` always resolves to the latest version)
+- **Main dataset DOI**: `10.5281/zenodo.19647290` (source of no-GPU reference values)
+- **Dataset v1.2.0 DOI**: `10.5281/zenodo.24709376` (measurement-basis labels, per-run records and table/figure scripts; concept DOI `10.5281/zenodo.19647289` resolves to the latest version)
+- **L0 records deposit**: `10.5281/zenodo.24709161` (version `10.5281/zenodo.24709162`) — the full retro-fitted L0 record set and its source-trace manifest live in the deposit; this repo keeps only the illustrative example pair (`examples/accepted-trace/` vs `examples/rejected-tampered-trace/`)
+- **RTX 4090 (Ada) deep dive DOI**: `10.5281/zenodo.22037483` (three sessions; the 2026-08-19 one pairs energy with perplexity)
+- **RTX 5090 (Blackwell) deep dive DOI**: `10.5281/zenodo.22855133` (four precisions, cross-restart repeatability)
+- **Code**: https://github.com/hongping-zh/ecocompute-ai
+- **Schema lineage**: the energy-report schema was shaped through public engagement with the MLCommons community on standardizing inference energy metrics ([MLPerf Inference #2558](https://github.com/mlcommons/inference/issues/2558)) — the phase-recording (`measurement.window`) and thermal-state fields in schema 1.3 came out of that exchange. The 1.3-r7 L0 verifiability fields on power-trace sidecars (`sha256`/`bytes`/`sample_window`/`integral`) shipped with the r6 release; the `schema-1.3-r7` tag adds Q4_0 precision and the §4.7.5 co-location gate. The dedicated sampler's own CSV re-derives the reported energy exactly, after the documented `%.3f` timestamp rounding (the whole-run stream reproduces its window only up to sampling-phase noise, ~2%) — see [TECHNICAL.md](TECHNICAL.md) and the runnable pair in `examples/accepted-trace/` vs `examples/rejected-tampered-trace/`
+
+---
+
+## Acknowledgments
+
+- **@gkgoing** — first independent replication (2026-08): TinyLlama-1.1B NF4 on RTX 3050 Ti Laptop. [Submission →](https://github.com/hongping-zh/ecocompute-mlcube/issues/15)
+- **@OliverYanghoo** — first Volta-generation replication (2026-11): three protocol-conformant measurements on Tesla V100S-PCIE-32GB — TinyLlama-1.1B ([#42](https://github.com/hongping-zh/ecocompute-mlcube/issues/42)), Qwen2.5-3B ([#43](https://github.com/hongping-zh/ecocompute-mlcube/issues/43)), Qwen2.5-7B ([#44](https://github.com/hongping-zh/ecocompute-mlcube/issues/44)) — plus the V100S card-name regex bug report behind the `gpu_arch auto` fix. Acknowledgment-only listing, at his request.
+- **@amarjithkumar2007-wq** — AMD GPU (ROCm) detection and fallback (PR #20); context_length applied in measurement path (PR #22); mock-tested ROCm power/temperature telemetry sampler (PR #31) — now co-author on the container's software record.
+- **@yesheng-oss** — backend contribution guide (PR #21): documents how to add llama.cpp, vLLM, or TensorRT-LLM.
+
+**How contributions are recognized**: three tiers — acknowledgment (the default), dataset contributor, author — and the authorship thresholds (two PRs of substance, or one protocol-conformant data submission accepted into the dataset) are defined in the [authorship policy](CONTRIBUTING.md#authorship-policy). Meeting a threshold makes you eligible, not listed: which tier you occupy is always the contributor's choice.
+
+---
+
+## Part of the EcoCompute ecosystem
+
+- **[ecocompute-mlcube](https://github.com/hongping-zh/ecocompute-mlcube)** — Measure energy on YOUR GPU *(this repo)*
+- **[quant-energy](https://github.com/hongping-zh/quant-energy)** — Interactive curves + API (deploys [quantenergy.tech](https://quantenergy.tech))
+- **[ecocompute-ai](https://github.com/hongping-zh/ecocompute-ai)** — RTX 5090 benchmark suite
+- **[ecocompute-action](https://github.com/hongping-zh/hongping-zh-ecocompute-action)** — CI audit for LLM energy waste
+
+→ **[quantenergy.tech](https://quantenergy.tech)** for the full dataset
+
+---
+
+> ⭐ **If this saved you from a quantization mistake — or caught one you nearly shipped — star it.** Stars are how the next person finds it.
+
+## License
+
+[Apache License 2.0](LICENSE) © 2026 Hongping Zhang. See [`NOTICE`](NOTICE).
+
+---
+
+## Trademarks
+
+MLCOMMONS, MLPERF, and MLCUBE are trademarks of **MLCommons Association**. This project references them **nominatively** only, to describe the energy-reporting methodology and the container format; it does **not** indicate any MLCommons endorsement, certification, or a certified benchmark result.
+
