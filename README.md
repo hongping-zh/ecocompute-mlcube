@@ -17,7 +17,7 @@
 **Proof, not promises:**
 ✅ [2 external contributors · 4 runs — external observations on RTX 3050 Ti and V100S](#acknowledgments) ·
 ✅ [Listed in the GSF awesome-green-software curated list (AI — Energy)](https://github.com/Green-Software-Foundation/awesome-green-software) ·
-✅ Reflected in the Hugging Face Optimum docs ·
+✅ [Reflected in the Hugging Face Optimum docs](https://huggingface.co/docs/optimum/concept_guides/quantization) ·
 ✅ [Schema lineage from the public MLCommons discussion (#2558)](https://github.com/mlcommons/inference/issues/2558)
 
 ![The quantization energy crossover curve](assets/crossover_curve.png)
@@ -137,6 +137,7 @@ Ask **Watt** — a WorkBuddy expert built on the same measured dataset this cont
 | **[QUICKSTART.md](QUICKSTART.md)** | Complete setup guide, Docker vs native, AutoDL/vast.ai, common overrides, running from source |
 | **[TECHNICAL.md](TECHNICAL.md)** | JSON schema, validation, protocol conformance, backend contribution guide, reproducible builds |
 | **[docs/backends.md](docs/backends.md)** | How to add llama.cpp, vLLM, or TensorRT-LLM as inference engines (interface defined; only the CI fake engine is wired today) |
+| **[CONTRIBUTING.md](CONTRIBUTING.md)** | Ways to contribute (replications, bugs, code, protocol/dataset), development setup, PR process, and the three-tier authorship policy |
 | **[GPU 能耗测量入门 (Tutorials, 中文) →](https://cloud.tencent.com/developer/column/109571)** | Hands-on article series: from reading watts to a reproducible measurement protocol — continuously updated |
 
 ---
@@ -146,8 +147,9 @@ Ask **Watt** — a WorkBuddy expert built on the same measured dataset this cont
 - **Tool**: https://quantenergy.tech
 - **Paper** (SSRN #6854700): *Weight-Only Quantization Does Not Always Save Energy…* (preprint; journal version under review at JSS)
 - **Container (this repo) software DOI**: `10.5281/zenodo.24707137` (release `schema-1.3-r7`; concept DOI `10.5281/zenodo.23974825` always resolves to the latest version)
-- **Main dataset DOI**: `10.5281/zenodo.19647290` (source of no-GPU reference values)
-- **Dataset v1.2.0 DOI**: `10.5281/zenodo.24709376` (measurement-basis labels, per-run records and table/figure scripts; concept DOI `10.5281/zenodo.19647289` resolves to the latest version)
+- **Main dataset (concept) DOI**: `10.5281/zenodo.19647289` (always resolves to the latest version — currently v1.2.0)
+- **Dataset v1.2.0 (current)**: `10.5281/zenodo.24709376` (measurement-basis labels, per-run records and table/figure scripts)
+- **Dataset v1.1.0 (previous version)**: `10.5281/zenodo.19647290` (source of no-GPU reference values)
 - **L0 records deposit**: `10.5281/zenodo.24709161` (version `10.5281/zenodo.24709162`) — the full retro-fitted L0 record set and its source-trace manifest live in the deposit; this repo keeps only the illustrative example pair (`examples/accepted-trace/` vs `examples/rejected-tampered-trace/`)
 - **RTX 4090 (Ada) deep dive DOI**: `10.5281/zenodo.22037483` (three sessions; the 2026-08-19 one pairs energy with perplexity)
 - **RTX 5090 (Blackwell) deep dive DOI**: `10.5281/zenodo.22855133` (four precisions, cross-restart repeatability)
