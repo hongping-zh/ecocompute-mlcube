@@ -17,7 +17,7 @@
 **Proof, not promises:**
 ✅ [2 external contributors · 4 runs — external observations on RTX 3050 Ti and V100S](#acknowledgments) ·
 ✅ [Listed in the GSF awesome-green-software curated list (AI — Energy)](https://github.com/Green-Software-Foundation/awesome-green-software) ·
-✅ [Reflected in the Hugging Face Optimum docs](https://huggingface.co/docs/optimum/concept_guides/quantization) ·
+✅ [Findings reflected in the Hugging Face Optimum docs](https://huggingface.co/docs/optimum/concept_guides/quantization) (based on dataset v1.1.0) ·
 ✅ [Schema lineage from the public MLCommons discussion (#2558)](https://github.com/mlcommons/inference/issues/2558)
 
 ![The quantization energy crossover curve](assets/crossover_curve.png)
@@ -160,7 +160,7 @@ Ask **Watt** — a WorkBuddy expert built on the same measured dataset this cont
 
 ## Acknowledgments
 
-- **@gkgoing** — first community replication submission (external observation, 2026-08): TinyLlama-1.1B NF4 on RTX 3050 Ti Laptop. [Submission →](https://github.com/hongping-zh/ecocompute-mlcube/issues/15)
+- **@gkgo** — first community replication submission (external observation, 2026-08): TinyLlama-1.1B NF4 on RTX 3050 Ti Laptop. [Submission →](https://github.com/hongping-zh/ecocompute-mlcube/issues/15)
 - **@OliverYanghoo** — first Volta-generation community runs (external observations, 2026-11): three protocol-conformant measurements on Tesla V100S-PCIE-32GB — TinyLlama-1.1B ([#42](https://github.com/hongping-zh/ecocompute-mlcube/issues/42)), Qwen2.5-3B ([#43](https://github.com/hongping-zh/ecocompute-mlcube/issues/43)), Qwen2.5-7B ([#44](https://github.com/hongping-zh/ecocompute-mlcube/issues/44)) — plus the V100S card-name regex bug report behind the `gpu_arch auto` fix. Acknowledgment-only listing, at his request.
 - **@amarjithkumar2007-wq** — AMD GPU (ROCm) detection and fallback (PR #20); context_length applied in measurement path (PR #22); mock-tested ROCm power/temperature telemetry sampler (PR #31) — now co-author on the container's software record.
 - **@yesheng-oss** — backend contribution guide (PR #21): documents how to add llama.cpp, vLLM, or TensorRT-LLM.
