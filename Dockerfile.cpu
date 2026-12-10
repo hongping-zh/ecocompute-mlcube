@@ -4,7 +4,7 @@
 # what the no-GPU reference path needs; torch/transformers/bitsandbytes are not
 # installed, so gpu_available() is False and the container writes a dataset-derived
 # report (never a fabricated measurement). Use Dockerfile for real on-GPU runs.
-FROM python:3.10-slim
+FROM python:3.13-slim
 
 # Build-time identity -> report provenance (CI passes the real commit;
 # a bare local build records "unavailable" in the report, honestly).
