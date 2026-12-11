@@ -126,7 +126,7 @@ Listed in the Green Software Foundation's [awesome-green-software](https://githu
 
 Ask **Watt** — a WorkBuddy expert built on the same measured dataset this container produces. Give it a GPU, a model size and an accuracy target, and it answers whether NF4/INT8 will raise or lower your inference energy, with a provenance label (`measured` / `interpolated` / `estimated`), a confidence rating and the boundary conditions. It says "no data" rather than guessing.
 
-→ **[Ask Watt in WorkBuddy](https://quantenergy.tech/watt/?utm_source=github&utm_medium=readme&utm_campaign=watt-launch&utm_content=ecocompute-mlcube)**
+→ **[Ask Watt in WorkBuddy](https://quantenergy.tech/watt/)**
 
 ---
 
