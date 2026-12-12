@@ -26,8 +26,23 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   asserts the §4.7.5/§4.7.6 re-computation clauses are quiet on the intact
   record and fire on the tampered one. Exit 1 means a validator regression —
   the demo is built to be able to fail, not to wave everything through.
-- Both are new files; the schema and `tools/validate.py` are untouched, so
-  no pinned hash moves. Six tests in `tests/test_doctor_demo.py` (186 total).
+- Both are new files; the schema and `tools/validate.py` are untouched by
+  them. Six tests in `tests/test_doctor_demo.py`.
+- **Validator 4.7.7 fixed for two-arm reports (issue #52).** The L0 headline
+  link compared every `stream: "measure_window"` integral against the primary
+  `results.total_energy_joules`, so the FP16 baseline sidecar of a valid
+  quantized run never matched: the default NF4 + same-session FP16 workflow
+  with `--power_trace` could not validate as `protocol-conformant`. 4.7.7 now
+  links each arm to its own headline — `results.total_energy_joules` for the
+  primary sidecar, `fp16_energy_per_token_mj x tokens_generated` for the FP16
+  one, with the mJ-quantization floor (±tokens x 0.5 µJ) made explicit so an
+  honest FP16 integral passes at its stored precision while one that borrows
+  the primary total still fails. Five regression tests cover the two-arm
+  case, pinned to the issue's real numbers (7831.968186 J / 8665.838637 J
+  over 2560 tokens). Validator-only: reports and the schema are unchanged;
+  the `tools/validate.py` pin moves (TECHNICAL.md "Pinned artifacts") and
+  ships with the next patch release — Action users pinning `validator-ref`
+  to `schema-1.3-r7` must bump it. 191 tests total.
 
 ## schema-1.3-r7 (2026-11-30)
 

@@ -346,11 +346,12 @@ import hashlib  # noqa: E402
 EXAMPLES = REPO / "examples"
 
 
-def _write_sidecar(tmp_path, rows, newline="\n"):
+def _write_sidecar(tmp_path, rows, newline="\n",
+                   name="power_trace_measure.csv", wfmt="{:.1f}"):
     """Write a t_s,power_w CSV; returns (path, raw_bytes)."""
-    lines = ["t_s,power_w"] + [f"{t:.3f},{w:.1f}" for t, w in rows]
+    lines = ["t_s,power_w"] + [f"{t:.3f},{wfmt.format(w)}" for t, w in rows]
     raw = ("\r\n" if newline == "\r\n" else "\n").join(lines).encode()
-    p = tmp_path / "power_trace_measure.csv"
+    p = tmp_path / name
     p.write_bytes(raw)
     return p, raw
 
@@ -497,6 +498,104 @@ def test_validator_links_integral_to_headline_without_files_too():
                                  "note": "n"}})
     _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
     assert any("4.7.7" in v for v in viol), viol
+
+
+# --- issue #52: 4.7.7 links each arm to ITS OWN headline --------------------
+
+def _two_arm_l0_report(tmp_path=None, write_files=True):
+    """The real issue #52 numbers: an NF4 primary at 7831.968186 J and a
+    same-session FP16 baseline at 8665.838637 J, 2560 tokens each.
+
+    The old 4.7.7 compared BOTH measure-window integrals against the primary
+    results.total_energy_joules and flagged this valid report; the FP16 arm
+    must link to fp16_energy_per_token_mj (3385.093 mJ/token) instead.
+    """
+    entries = []
+    for role, precision, fname, total in (
+            ("primary", "NF4", "power_trace_measure.csv", 7831.968186),
+            ("fp16_baseline", "FP16", "power_trace_fp16_measure.csv",
+             8665.838637)):
+        raw = None
+        if write_files:
+            # two rows: trapezoid = (0 + 2*total)/2 * 1 s == `total` exactly
+            _, raw = _write_sidecar(tmp_path, [(0.0, 0.0), (1.0, total * 2.0)],
+                                    name=fname, wfmt="{:.6f}")
+        entries.append({
+            "role": role, "precision": precision, "file": fname,
+            "stream": "measure_window", "samples": 2, "dropped_samples": 0,
+            "sha256": hashlib.sha256(raw).hexdigest() if raw else "a" * 64,
+            "bytes": len(raw) if raw else 12,
+            "sample_window": {"first_sample": 0, "last_sample": 1},
+            "integral": {"rule": "trapezoid-csv-v1", "value": total,
+                         "unit": "joules", "note": "n"},
+        })
+    r = _l0_report({})
+    r["power_trace"]["files"] = entries
+    r["results"].update({
+        "total_energy_joules": 7831.968,
+        "tokens_generated": 2560,
+        "energy_per_token_mj": 3059.363,
+        "fp16_energy_per_token_mj": 3385.093,
+        "vs_fp16_energy_pct": -9.6,
+    })
+    return r
+
+
+def test_multi_arm_report_links_each_integral_to_its_own_headline(tmp_path):
+    r = _two_arm_l0_report(tmp_path)
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert verdict == "protocol-conformant", viol
+
+
+def test_issue_52_numbers_pass_without_files_too():
+    r = _two_arm_l0_report(write_files=False)
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+
+
+def test_fp16_link_allows_the_mj_quantization_floor(tmp_path):
+    # 8665.838637 J vs 3385.093 mJ/token x 2560 implies a 8665.838080 J
+    # total: a 0.557 mJ gap that is INHERENT to the %.3f mJ/token storage,
+    # not a drift. A naive 0.5 mJ tolerance would still flag this valid
+    # report (the first cut of the issue-52 fix did); the floor is
+    # n_tokens x 0.5 uJ/token.
+    r = _two_arm_l0_report(tmp_path)
+    gap = 8665.838637 - r["results"]["fp16_energy_per_token_mj"] * 2560 / 1000.0
+    assert 5e-4 < gap <= 5e-7 * (2560 + 1)
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert verdict == "protocol-conformant", viol
+
+
+def test_fp16_integral_cannot_borrow_the_primary_total(tmp_path):
+    # an FP16 sidecar whose integral equals the PRIMARY total is internally
+    # consistent (4.7.6 quiet) but is not the FP16 arm's headline: 4.7.7
+    # must fire on the FP16 file only
+    r = _two_arm_l0_report(tmp_path)
+    fe = r["power_trace"]["files"][1]
+    _, raw = _write_sidecar(tmp_path,
+                            [(0.0, 0.0), (1.0, 7831.968186 * 2.0)],
+                            name=fe["file"], wfmt="{:.6f}")
+    fe["sha256"] = hashlib.sha256(raw).hexdigest()
+    fe["bytes"] = len(raw)
+    fe["integral"]["value"] = 7831.968186
+    _, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert any("4.7.7" in v and "files[1]" in v for v in viol), viol
+    assert not any("4.7.6" in v for v in viol), viol
+    assert not any("4.7.7" in v and "files[0]" in v for v in viol), viol
+
+
+def test_fp16_link_is_skipped_without_tokens_generated(tmp_path):
+    # the FP16 headline is per-token: without tokens_generated the implied
+    # total cannot be reconstructed, and 4.7.7 must stay silent rather than
+    # invent a failure (4.2 covers a missing baseline on a measured report)
+    r = _two_arm_l0_report(tmp_path)
+    del r["results"]["tokens_generated"]
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert verdict == "protocol-conformant", viol
 
 
 def test_validator_checks_samples_count_against_the_file(tmp_path):

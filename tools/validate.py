@@ -444,19 +444,53 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                         "samples as written in the CSV (rule trapezoid-csv-v1), "
                         "the same integration that produced the headline"))
 
+            # 4.7.7: each measure-window integral must agree with ITS OWN
+            # arm's reported headline. A quantized default run measures two
+            # arms in one session, so the FP16 window links to the FP16
+            # headline (fp16_energy_per_token_mj), never to the primary
+            # total_energy_joules - issue #52, where the old primary-only
+            # comparison flagged every valid two-arm report.
             if iv is not None and stream == "measure_window":
-                total = (r.get("results") or {}).get("total_energy_joules")
                 declared_value = iv.get("value")
-                if isinstance(total, (int, float)) \
-                        and isinstance(declared_value, (int, float)) \
-                        and abs(declared_value - total) > 5e-4:
-                    v.append(Violation(
-                        "7.7", f"{tag}: integral.value {declared_value!r} "
-                        f"does not round to results.total_energy_joules "
-                        f"{total!r}",
-                        "the measure-window integral IS the reported headline: "
-                        "round integral.value to 3 decimals and compare - they "
-                        "must agree to the millijoule"))
+                if isinstance(declared_value, (int, float)):
+                    if fe.get("role") == "fp16_baseline":
+                        fp16_mj = res.get("fp16_energy_per_token_mj")
+                        n_tok = res.get("tokens_generated")
+                        if isinstance(fp16_mj, (int, float)) \
+                                and isinstance(n_tok, int) and n_tok > 0:
+                            implied = fp16_mj * n_tok / 1000.0
+                            # fp16_energy_per_token_mj is stored in mJ at
+                            # %.3f, i.e. +/-5e-7 J per token over the run
+                            # (issue #52: 8665.838637 J vs an implied
+                            # 8665.838080 J is a 0.557 mJ gap that is
+                            # inherent to the storage, not a drift); the
+                            # integral itself is stored at %.6f J.
+                            tol = 5e-7 * (n_tok + 1)
+                            if abs(declared_value - implied) > tol:
+                                v.append(Violation(
+                                    "7.7", f"{tag}: integral.value "
+                                    f"{declared_value!r} does not round to "
+                                    f"the FP16 baseline headline "
+                                    f"(fp16_energy_per_token_mj {fp16_mj!r} "
+                                    f"x {n_tok} tokens = {implied:.6f} J)",
+                                    "each measure-window integral must agree "
+                                    "with its own arm's headline: the FP16 "
+                                    "sidecar against fp16_energy_per_token_mj "
+                                    "x tokens_generated (mJ quantization "
+                                    "floor allowed), not the primary "
+                                    "total_energy_joules"))
+                    else:
+                        total = res.get("total_energy_joules")
+                        if isinstance(total, (int, float)) \
+                                and abs(declared_value - total) > 5e-4:
+                            v.append(Violation(
+                                "7.7", f"{tag}: integral.value "
+                                f"{declared_value!r} does not round to "
+                                f"results.total_energy_joules {total!r}",
+                                "the measure-window integral IS the reported "
+                                "headline: round integral.value to 3 decimals "
+                                "and compare - they must agree to the "
+                                "millijoule"))
 
     return v
 
