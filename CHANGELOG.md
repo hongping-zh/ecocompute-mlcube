@@ -42,7 +42,23 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   over 2560 tokens). Validator-only: reports and the schema are unchanged;
   the `tools/validate.py` pin moves (TECHNICAL.md "Pinned artifacts") and
   ships with the next patch release — Action users pinning `validator-ref`
-  to `schema-1.3-r7` must bump it. 191 tests total.
+  to `schema-1.3-r7` must bump it.
+- **4.7.7 hardening after review of the fix (issue #52).** Three ways past
+  the first cut, closed one by one. (1) The FP16 headline link silently
+  skipped when `results.tokens_generated` was absent, `null`, `0` or
+  `2560.0` (a type-strict `isinstance(int)` missed integral floats), so a
+  report could drop the field and declare any FP16 integral; it is now a
+  4.7.7 violation ("unverifiable"), and integral-valued floats are
+  accepted rather than skipped. (2) Two stored arithmetics were unchecked:
+  `tokens_generated` must equal `tokens_per_run x iterations` (4.3.2), and
+  `vs_fp16_energy_pct` must follow from `energy_per_token_mj /
+  fp16_energy_per_token_mj - 1` within its one-decimal storage floor
+  (4.2.1) — a fabricated FP16 headline that also satisfies the integral
+  floor no longer keeps a stale vs-FP16 claim. (3) More than one
+  `fp16_baseline` measure-window file is rejected as an ambiguous pairing
+  (7.7): one report carries one FP16 headline. Validator-only (reports and
+  the schema are unchanged); five new regression tests, one rewritten;
+  196 tests total. The `tools/validate.py` pin moves again.
 
 ## schema-1.3-r7 (2026-11-30)
 

@@ -135,6 +135,26 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                 "fp16_energy_per_token_mj)",
                 "a quantized run without a same-session FP16 baseline MUST NOT "
                 "yield a vs-FP16 claim"))
+    # 4.2.1 arithmetic: the vs-FP16 claim IS the per-token energy ratio
+    # minus one, not a free-standing number. Stored at one decimal, so
+    # +/-0.05 of storage rounding is allowed on top of the ratio's own
+    # (negligible) rounding.
+    e_mj = res.get("energy_per_token_mj")
+    f_mj = res.get("fp16_energy_per_token_mj")
+    vs = res.get("vs_fp16_energy_pct")
+    if isinstance(e_mj, (int, float)) and not isinstance(e_mj, bool) \
+            and isinstance(f_mj, (int, float)) and not isinstance(f_mj, bool) \
+            and f_mj > 0 and isinstance(vs, (int, float)) \
+            and not isinstance(vs, bool):
+        implied_vs = (e_mj / f_mj - 1.0) * 100.0
+        if abs(vs - implied_vs) > 0.0501:
+            v.append(Violation(
+                "2.1", f"vs_fp16_energy_pct is {vs!r} but "
+                f"energy_per_token_mj {e_mj!r} / fp16_energy_per_token_mj "
+                f"{f_mj!r} implies {implied_vs:.2f}%",
+                "the vs-FP16 figure must follow from the two stored "
+                "per-token headlines; a claim that contradicts them is not "
+                "a baseline comparison"))
 
     # --- 4.3 Workload ---
     if w.get("batch_size") != 1:
@@ -162,6 +182,20 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
         v.append(Violation(
             "3.2", f"decode iterations is {it!r}, protocol core is 10",
             "other counts are a 4.8 MAY and must be labelled separately"))
+    # 4.3.2 arithmetic: the generation window produces
+    # tokens_per_run x iterations tokens, and results.tokens_generated is
+    # the aggregate of exactly those runs. A total that contradicts the
+    # recorded counts breaks every per-token number derived from it.
+    tg = res.get("tokens_generated")
+    if isinstance(tpr, (int, float)) and not isinstance(tpr, bool) \
+            and isinstance(it, (int, float)) and not isinstance(it, bool) \
+            and isinstance(tg, (int, float)) and not isinstance(tg, bool) \
+            and float(tg).is_integer() and tg != tpr * it:
+        v.append(Violation(
+            "3.2", f"tokens_generated is {tg!r} but tokens_per_run {tpr!r} "
+            f"x iterations {it!r} = {tpr * it!r}",
+            "the headline aggregates the per-run decode counts; a total "
+            "that contradicts them undoes the tokens-to-energy arithmetic"))
     dec = w.get("decoding")
     if dec is None:
         v.append(Violation(
@@ -456,8 +490,27 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                     if fe.get("role") == "fp16_baseline":
                         fp16_mj = res.get("fp16_energy_per_token_mj")
                         n_tok = res.get("tokens_generated")
-                        if isinstance(fp16_mj, (int, float)) \
-                                and isinstance(n_tok, int) and n_tok > 0:
+                        # JSON 2560.0 is an integer per JSON Schema; a
+                        # type-strict isinstance(int) must not silently
+                        # skip the link.
+                        n_ok = isinstance(n_tok, (int, float)) \
+                            and not isinstance(n_tok, bool) \
+                            and float(n_tok).is_integer() and n_tok > 0
+                        if not isinstance(fp16_mj, (int, float)) \
+                                or isinstance(fp16_mj, bool) or not n_ok:
+                            # Skipping an unverifiable claim would let a
+                            # report drop tokens_generated and declare any
+                            # FP16 integral: unverifiable is not valid.
+                            v.append(Violation(
+                                "7.7", f"{tag}: the FP16 headline link is "
+                                "unverifiable - tokens_generated and "
+                                "fp16_energy_per_token_mj must both be "
+                                "present and positive",
+                                "without a positive token count and the "
+                                "per-token figure the FP16 integral cannot "
+                                "be checked against its own arm's headline; "
+                                "an unverifiable claim is not a passing one"))
+                        else:
                             implied = fp16_mj * n_tok / 1000.0
                             # fp16_energy_per_token_mj is stored in mJ at
                             # %.3f, i.e. +/-5e-7 J per token over the run
@@ -491,6 +544,20 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                                 "headline: round integral.value to 3 decimals "
                                 "and compare - they must agree to the "
                                 "millijoule"))
+
+        fp16_windows = [
+            i for i, fe in enumerate(pt.get("files") or [])
+            if fe.get("stream") == "measure_window"
+            and fe.get("role") == "fp16_baseline"]
+        if len(fp16_windows) > 1:
+            v.append(Violation(
+                "7.7", f"power_trace.files: {len(fp16_windows)} "
+                "measure-window files claim role fp16_baseline "
+                f"(indices {', '.join(str(i) for i in fp16_windows)})",
+                "a report carries exactly one FP16 baseline headline; two "
+                "baseline windows cannot both link to the same "
+                "fp16_energy_per_token_mj x tokens_generated figure, so "
+                "more than one is an ambiguous pairing"))
 
     return v
 

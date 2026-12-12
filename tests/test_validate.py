@@ -587,15 +587,87 @@ def test_fp16_integral_cannot_borrow_the_primary_total(tmp_path):
     assert not any("4.7.7" in v and "files[0]" in v for v in viol), viol
 
 
-def test_fp16_link_is_skipped_without_tokens_generated(tmp_path):
+def test_fp16_link_fails_without_tokens_generated(tmp_path):
     # the FP16 headline is per-token: without tokens_generated the implied
-    # total cannot be reconstructed, and 4.7.7 must stay silent rather than
-    # invent a failure (4.2 covers a missing baseline on a measured report)
+    # total cannot be reconstructed. Silently skipping the link would let a
+    # report drop the field and declare ANY FP16 integral, so the claim is
+    # unverifiable - a violation, not a pass (review of issue #52's fix)
     r = _two_arm_l0_report(tmp_path)
     del r["results"]["tokens_generated"]
     verdict, viol, _ = validate.validate_report(
         r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert verdict == "schema-valid"
+    assert any("4.7.7" in v and "unverifiable" in v for v in viol), viol
+
+
+def test_fp16_integral_claim_needs_tokens_even_when_primary_links(tmp_path):
+    # the concrete bypass: drop tokens_generated AND declare a fabricated
+    # 9000 J FP16 integral; the sidecar, digest and integral all agree, so
+    # only the 4.7.7 unverifiable check stands between this and a pass
+    r = _two_arm_l0_report(tmp_path)
+    del r["results"]["tokens_generated"]
+    fe = r["power_trace"]["files"][1]
+    _, raw = _write_sidecar(tmp_path, [(0.0, 0.0), (1.0, 18000.0)],
+                            name=fe["file"], wfmt="{:.6f}")
+    fe["sha256"] = hashlib.sha256(raw).hexdigest()
+    fe["bytes"] = len(raw)
+    fe["integral"]["value"] = 9000.0
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert verdict == "schema-valid"
+    assert any("4.7.7" in v and "unverifiable" in v for v in viol), viol
+    assert not any("4.7.6" in v for v in viol), viol
+
+
+def test_fp16_link_accepts_an_integral_token_count(tmp_path):
+    # JSON 2560.0 is an integer per JSON Schema; the link must compute, not
+    # silently skip on a type-strict isinstance(..., int)
+    r = _two_arm_l0_report(tmp_path)
+    r["results"]["tokens_generated"] = 2560.0
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
     assert verdict == "protocol-conformant", viol
+
+
+def test_a_second_fp16_baseline_window_is_rejected():
+    # one report carries one FP16 headline; a second baseline window would
+    # link to the same fp16_energy_per_token_mj figure - ambiguous pairing
+    r = _two_arm_l0_report(write_files=False)
+    dup = json.loads(json.dumps(r["power_trace"]["files"][1]))
+    dup["file"] = "power_trace_fp16_measure_2.csv"
+    dup["sha256"] = "b" * 64
+    r["power_trace"]["files"].append(dup)
+    _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("4.7.7" in v and "fp16_baseline" in v for v in viol), viol
+
+
+def test_tokens_generated_must_match_tokens_per_run_times_iterations():
+    r = _l0_report({})
+    r["results"]["tokens_generated"] = 2559
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid"
+    assert any("4.3.2" in v and "2559" in v for v in viol), viol
+
+
+def test_vs_fp16_must_follow_from_the_per_token_ratio(tmp_path):
+    # the bypass: set fp16_energy_per_token_mj equal to the primary figure
+    # and copy the primary total into the FP16 integral (within the mJ
+    # floor, so 4.7.7 stays quiet), keeping the stale vs_fp16 claim. The
+    # claim itself must follow from the two stored per-token headlines.
+    r = _two_arm_l0_report(tmp_path)
+    r["results"]["fp16_energy_per_token_mj"] = 3059.363
+    fe = r["power_trace"]["files"][1]
+    _, raw = _write_sidecar(tmp_path,
+                            [(0.0, 0.0), (1.0, 7831.968186 * 2.0)],
+                            name=fe["file"], wfmt="{:.6f}")
+    fe["sha256"] = hashlib.sha256(raw).hexdigest()
+    fe["bytes"] = len(raw)
+    fe["integral"]["value"] = 7831.968186
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert verdict == "schema-valid"
+    assert any("4.2.1" in v for v in viol), viol
+    assert not any("4.7.7" in v for v in viol), viol
 
 
 def test_validator_checks_samples_count_against_the_file(tmp_path):
