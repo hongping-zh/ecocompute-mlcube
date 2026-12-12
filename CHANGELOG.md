@@ -59,6 +59,19 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   (7.7): one report carries one FP16 headline. Validator-only (reports and
   the schema are unchanged); five new regression tests, one rewritten;
   196 tests total. The `tools/validate.py` pin moves again.
+- **NVML follows the GPU torch actually uses (issue #52, reported by
+  @bochencs).** Every sampler called `nvmlDeviceGetHandleByIndex(0)`, so a
+  host with `CUDA_VISIBLE_DEVICES` bound to a non-zero card measured
+  physical GPU 0 — wrong name, wrong power, wrong energy, with no warning.
+  `entrypoint.nvml_active_handle()` now resolves the first visible entry:
+  a numeric index is taken as the physical index, a GPU/MIG UUID goes
+  through `nvmlDeviceGetHandleByUUID` (str or bytes pynvml builds), an
+  unset variable keeps index 0, and a set-but-unresolvable value raises so
+  the measurement path records the reason and falls back honestly instead
+  of sampling the wrong card. `quick_test.py` and `autodl/verify_env.py`
+  import the same helper; docs/backends.md says which device is sampled.
+  Mock-tested only (six tests, 202 total) — the reporter's multi-GPU
+  hardware run remains the acceptance test.
 
 ## schema-1.3-r7 (2026-11-30)
 

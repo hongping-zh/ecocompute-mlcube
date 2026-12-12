@@ -62,13 +62,20 @@ def check_cuda():
 def check_nvml():
     """The decisive check: can we read instantaneous GPU power via NVML?"""
     import pynvml
+    if REPO not in sys.path:
+        sys.path.insert(0, REPO)
+    from entrypoint import nvml_active_handle
     try:
         pynvml.nvmlInit()
     except Exception as e:  # noqa: BLE001
         line(FAIL, f"nvmlInit failed: {e}")
         return False
     try:
-        h = pynvml.nvmlDeviceGetHandleByIndex(0)
+        try:
+            h = nvml_active_handle(pynvml)
+        except Exception as e:  # noqa: BLE001
+            line(FAIL, f"cannot resolve the GPU torch will use via NVML: {e}")
+            return False
         nm = pynvml.nvmlDeviceGetName(h)
         nm = nm.decode() if isinstance(nm, bytes) else nm
         try:

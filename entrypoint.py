@@ -139,7 +139,7 @@ def probe_gpu_name():
         import pynvml
         pynvml.nvmlInit()
         try:
-            return _nvml_gpu_name(pynvml, pynvml.nvmlDeviceGetHandleByIndex(0))
+            return _nvml_gpu_name(pynvml, nvml_active_handle(pynvml))
         finally:
             try:
                 pynvml.nvmlShutdown()
@@ -629,6 +629,34 @@ def _nvml_gpu_name(pynvml, handle):
     return name
 
 
+def nvml_active_handle(pynvml):
+    """NVML handle of the GPU torch will actually use.
+
+    torch maps logical cuda:0 to the FIRST entry of CUDA_VISIBLE_DEVICES;
+    sampling NVML index 0 would read a different physical card on a
+    multi-GPU host - wrong name, wrong power, wrong energy (issue #52).
+    Numeric entries are physical indices; GPU/MIG UUID entries resolve via
+    ``nvmlDeviceGetHandleByUUID`` (str or bytes, depending on the pynvml
+    build); an unset variable keeps index 0; a set-but-unresolvable value
+    raises instead of silently sampling the wrong GPU.
+    """
+    cvd = os.environ.get("CUDA_VISIBLE_DEVICES")
+    first = (cvd.split(",")[0].strip() if cvd is not None else "")
+    if not first:
+        return pynvml.nvmlDeviceGetHandleByIndex(0)
+    if first.isdigit():
+        return pynvml.nvmlDeviceGetHandleByIndex(int(first))
+    for arg in (first, first.encode()):
+        try:
+            return pynvml.nvmlDeviceGetHandleByUUID(arg)
+        except Exception:
+            continue
+    raise RuntimeError(
+        "CUDA_VISIBLE_DEVICES starts with %r, which NVML cannot resolve to "
+        "a device handle; refusing to sample NVML index 0, which is not the "
+        "GPU torch will use" % first)
+
+
 def _assert_power_readable(pynvml, handle):
     """Fail fast (before loading the model) if this card can't report power."""
     try:
@@ -679,7 +707,7 @@ def measure_once(model_name, precision, batch_size, tokens, iterations, warmup, 
 
     pynvml.nvmlInit()
     try:
-        handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+        handle = nvml_active_handle(pynvml)
         gpu_name = _nvml_gpu_name(pynvml, handle)
         _assert_power_readable(pynvml, handle)
         return _measure_with_handle(

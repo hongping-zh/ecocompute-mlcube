@@ -23,8 +23,9 @@ All function names below are in [`entrypoint.py`](../entrypoint.py).
 1. `run()` calls `load_params()` and `resolve_arch()`. If `gpu_available()` is
    true and `--dry_run` is absent, it calls `measure_once()` for the requested
    precision and then again for FP16 when the requested precision is not FP16.
-2. `measure_once()` initialises NVML, selects device 0, reads its name and
-   checks that power telemetry works before calling `_measure_with_handle()`.
+2. `measure_once()` initialises NVML, selects the GPU torch uses (the first
+   `CUDA_VISIBLE_DEVICES` entry, issue #52), reads its name and checks that
+   power telemetry works before calling `_measure_with_handle()`.
    It always shuts down NVML in a `finally` block.
 3. `_measure_with_handle()` loads `AutoTokenizer` and `AutoModelForCausalLM`.
    `_quant_config()` constructs a `BitsAndBytesConfig` for NF4 or INT8; FP16
@@ -221,7 +222,8 @@ Design decisions (settled in [issue #19](https://github.com/hongping-zh/ecocompu
    actual output-token counts. For TensorRT-LLM, keep engine building and
    compilation outside the generation window. In every case ensure the GPU
    being measured is the GPU actually executing inference; the current runner
-   samples only NVML device 0.
+   follows the first `CUDA_VISIBLE_DEVICES` entry (issue #52), but a backend
+   that reorders devices must still be checked.
 4. **Pair the baseline within the engine.** Run FP16 with the same model,
    tokenizer, prompts, batch size, output length and backend in the same
    session. A delta against the existing bitsandbytes dataset cannot stand in

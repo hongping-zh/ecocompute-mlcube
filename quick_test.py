@@ -20,6 +20,8 @@ import sys
 import threading
 import time
 
+from entrypoint import nvml_active_handle
+
 MODEL = "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
 PRECISION = "NF4"
 WARMUP = 2
@@ -71,7 +73,7 @@ def main():
     try:
         import pynvml
         pynvml.nvmlInit()
-        handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+        handle = nvml_active_handle(pynvml)
         name = pynvml.nvmlDeviceGetName(handle)
         if isinstance(name, bytes):
             name = name.decode()
