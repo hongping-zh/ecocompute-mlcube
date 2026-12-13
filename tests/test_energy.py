@@ -550,6 +550,39 @@ def test_power_sampler_exposes_a_trace_clock_for_phase_markers():
     assert s.samples and all(0.0 <= t <= end for t, _ in s.samples)
 
 
+def test_power_sampler_durations_survive_a_wall_clock_step(monkeypatch):
+    """A wall-clock step (NTP correction, manual date change) must not touch
+    durations: trace clocks and window timings read time.monotonic, so a
+    regression to time.time() would go negative here. The shim keeps a real
+    monotonic clock and a fake wall clock that jumps back an hour mid-run."""
+    fake = types.ModuleType("pynvml")
+    fake.nvmlDeviceGetPowerUsage = lambda _h: 250_000
+    monkeypatch.setitem(sys.modules, "pynvml", fake)
+    wall = {"t": 1_000_000.0}
+
+    def jumpy_wall_time():
+        wall["t"] += 0.01
+        if wall["t"] > 1_000_000.5:
+            wall["t"] -= 3600.0  # step back one hour, mid-run
+        return wall["t"]
+
+    shim = types.ModuleType("time")
+    shim.monotonic = time.monotonic
+    shim.sleep = time.sleep
+    shim.time = jumpy_wall_time
+    monkeypatch.setattr(ecc, "time", shim)
+
+    s = ecc.PowerSampler(handle=object(), hz=100)
+    s.start()
+    time.sleep(0.2)
+    s.stop()
+    assert len(s.samples) >= 2
+    ts = [t for t, _ in s.samples]
+    assert all(t >= 0.0 for t in ts)   # a wall-clock step back is invisible
+    assert ts == sorted(ts)            # the trace clock never runs backwards
+    assert 0.0 < s.elapsed() < 5.0
+
+
 def _ns(**over):
     """Minimal argparse-like namespace with all run args defaulted to None."""
     fields = ("parameters_file", "output_dir", "model_name", "model", "precision",

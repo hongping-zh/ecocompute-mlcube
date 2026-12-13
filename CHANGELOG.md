@@ -85,6 +85,39 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   import the same helper; docs/backends.md says which device is sampled.
   Mock-tested only (six tests, 202 total) — the reporter's multi-GPU
   hardware run remains the acceptance test.
+- **Duration clocks are monotonic.** Every sampler trace clock, the
+  generation-window wall time and the quality-probe seconds now read
+  `time.monotonic()` instead of `time.time()` (ten sites in `entrypoint.py`,
+  four in `quick_test.py`), so an NTP correction or a manual date change
+  mid-run cannot skew sample timestamps or durations. Regression tests step
+  a fake wall clock back an hour mid-run and assert the NVML and ROCm trace
+  clocks stay non-negative and never run backwards.
+- **The thermal flag now describes reality.** `--thermal_mode` help no
+  longer promises a cooling step or a plateau detector the container does
+  not implement: the flag labels the state the operator established, the
+  report keeps recording `cooldown_s: 0` and `steady_state_reached: false`,
+  and every measuring run prints a startup note saying the container neither
+  cools the card between arms nor verifies steady state (protocol 4.6 is the
+  operator's responsibility), with an extra warning when `steady` is passed
+  that the label is a self-declaration.
+- **Crossover claims unified with the site.** README's Blackwell bullet now
+  reads fitted ≈4.8B (old stack, bitsandbytes 0.45 — those anchors are
+  superseded as current-stack evidence) vs raw ≈1.8B (bitsandbytes 0.50.2
+  re-test, not fitted into the curve), matching quantenergy.tech; the bench
+  caption anchors the demo to the RTX 4090's per-card ≈2.7B fitted NF4
+  crossover instead of the pooled Ada ≈3.7B (now published as a class
+  average — the RTX 4090D does not cross within its measured 0.5–3B range).
+- **One-liner wrapper re-released as run-v3.** run-v2 was cut while
+  `run.sh` still pinned `schema-1.3-r4`, so `quantenergy.tech/run.sh` kept
+  fetching the r4 quickstart even after the pointer unification. The source
+  now pins r7 (`tools/check_release_pins.py` enforces agreement); run-v3
+  ships it unchanged except the `RELEASE` line, and the site stub re-pins to
+  run-v3 and its checksum.
+- **Nits.** `tests/test_reference_sync.py` and its CI workflow use
+  `ECOMPUTE_LIVE_CURVES` (the `ECOMPUTE_*` env-var family); TECHNICAL.md
+  lists `results.fp16_avg_power_watts` /
+  `results.fp16_throughput_tokens_per_s` as `results` fields instead of
+  top-level blocks.
 
 ## schema-1.3-r7 (2026-11-30)
 

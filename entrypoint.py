@@ -330,7 +330,7 @@ class PowerSampler(threading.Thread):
         self._pynvml = sys.modules["pynvml"]
         self.handle = handle
         self.period = 1.0 / hz
-        self.t0 = time.time()        # trace clock origin, set at construction
+        self.t0 = time.monotonic()        # trace clock origin: monotonic, so NTP/manual wall-clock steps cannot skew durations
         self.samples = []          # (t_seconds, watts)
         self.dropped = 0           # count of failed reads
         self.error = None          # set if power telemetry is unusable
@@ -339,7 +339,7 @@ class PowerSampler(threading.Thread):
 
     def elapsed(self):
         """Seconds on this sampler's trace clock (for phase markers)."""
-        return round(time.time() - self.t0, 3)
+        return round(time.monotonic() - self.t0, 3)
 
     def run(self):
         consecutive = 0
@@ -350,7 +350,7 @@ class PowerSampler(threading.Thread):
                 # (%.3f), so the in-memory integration and any re-derivation
                 # from the CSV bytes see identical floats (L0 bit-for-bit).
                 # Watts are already milliwatt-quantized (<= 3 decimals).
-                self.samples.append((round(time.time() - self.t0, 3), mw / 1000.0))
+                self.samples.append((round(time.monotonic() - self.t0, 3), mw / 1000.0))
                 consecutive = 0
             except Exception as e:  # NVMLError / unsupported field on this card
                 self.dropped += 1
@@ -461,7 +461,7 @@ class ROCmPowerSampler(threading.Thread):
         super().__init__(daemon=True)
         self.card = card
         self.period = 1.0 / hz
-        self.t0 = time.time()        # trace clock origin, set at construction
+        self.t0 = time.monotonic()        # trace clock origin: monotonic, so NTP/manual wall-clock steps cannot skew durations
         self.samples = []          # (t_seconds, watts)
         self.dropped = 0           # count of failed reads
         self.error = None          # set if power telemetry is unusable
@@ -470,7 +470,7 @@ class ROCmPowerSampler(threading.Thread):
 
     def elapsed(self):
         """Seconds on this sampler's trace clock (for phase markers)."""
-        return round(time.time() - self.t0, 3)
+        return round(time.monotonic() - self.t0, 3)
 
     def run(self):
         consecutive = 0
@@ -478,7 +478,7 @@ class ROCmPowerSampler(threading.Thread):
             try:
                 watts = parse_rocm_smi_power_watts(
                     _rocm_smi_json("--showpower"), self.card)
-                self.samples.append((time.time() - self.t0, watts))
+                self.samples.append((time.monotonic() - self.t0, watts))
                 consecutive = 0
             except Exception as e:  # missing binary, bad JSON, unknown field
                 self.dropped += 1
@@ -782,14 +782,14 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
             phases["measure_start_s"] = tracer.elapsed()
         sampler = PowerSampler(handle, hz=hz)
         sampler.start()
-        t0 = time.time()
+        t0 = time.monotonic()
         total_new = 0
         with torch.no_grad():
             for _ in range(iterations):
                 out = model.generate(**enc, **gen)
                 total_new += (out.shape[1] - enc["input_ids"].shape[1]) * batch_size
         torch.cuda.synchronize()
-        wall = time.time() - t0
+        wall = time.monotonic() - t0
         sampler.stop()
         if tracer:
             phases["measure_end_s"] = tracer.elapsed()
@@ -811,11 +811,11 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
         if quality:
             if tracer:
                 phases["quality_start_s"] = tracer.elapsed()
-            t_q = time.time()
+            t_q = time.monotonic()
             try:
                 quality_result = perplexity(model, tok, quality["text"], torch,
                                             seq_len=quality.get("seq_len") or DEFAULT_QUALITY_SEQ_LEN)
-                quality_result["seconds"] = round(time.time() - t_q, 2)
+                quality_result["seconds"] = round(time.monotonic() - t_q, 2)
             except Exception as e:  # OOM, unsupported head, anything — energy still stands
                 quality_result = {"error": "%s: %s" % (type(e).__name__, str(e).splitlines()[0])}
                 print("[ecocompute-mlcube] quality probe failed (%s); the energy "
@@ -1469,6 +1469,17 @@ def run(args):
     measure_error = None
     thermal_mode = getattr(args, "thermal_mode", None) or p.get("thermal_mode", "cold")
     if gpu_available() and not args.dry_run and not amd_gpu:
+        print("[ecocompute-mlcube] thermal (protocol 4.6): the container does not cool "
+              "the card between arms or verify a steady plateau — cooldown_s=0 and "
+              "steady_state_reached=false are recorded as the honest values; bring the "
+              "card to the thermal state you intend to report. Arm order is fixed "
+              "(target precision, then FP16), a disclosed 4.6.2 deviation.",
+              file=sys.stderr)
+        if thermal_mode == "steady":
+            print("[ecocompute-mlcube] --thermal_mode steady is a self-declaration: "
+                  "nothing in the container detects a plateau, and the report will "
+                  "still record steady_state_reached=false — if you verified one "
+                  "externally, annotate the report yourself.", file=sys.stderr)
         quality = resolve_quality(p)  # only the measuring path can score quality
         trace = bool(p.get("power_trace"))
         try:
@@ -1700,8 +1711,11 @@ def _add_run_args(parser):
     parser.add_argument("--sample_rate_hz", type=int, default=None)
     parser.add_argument("--context_length", type=int, default=None)
     parser.add_argument("--thermal_mode", default=None, choices=[None, "cold", "steady"],
-                        help="thermal protocol: 'cold' (default) = cool to idle then measure; "
-                             "'steady' = keep warming until three consecutive readings within 2°C")
+                        help="label for the thermal state YOU established before the run "
+                             "(the container neither cools the card nor detects a plateau, "
+                             "and always records steady_state_reached: false): 'cold' "
+                             "(default) = started from an idle card; 'steady' = you "
+                             "verified a temperature plateau externally")
     parser.add_argument("--no_quality_probe", action="store_true",
                         help="skip the perplexity probe (it runs after the power "
                              "sampler stops and costs the energy figure nothing, "

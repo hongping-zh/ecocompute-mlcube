@@ -5,7 +5,7 @@ used only for the no-GPU dry-run path.  It has no runtime link to the site, so a
 refit could move the published numbers while the container kept answering from
 the old ones.  ``tests/data/curves.snapshot.json`` pins the published values;
 the weekly ``curves-drift`` workflow re-checks the live file
-(``ECOMCOMPUTE_LIVE_CURVES=1``) so a refit that forgets the container is caught.
+(``ECOMPUTE_LIVE_CURVES=1``) so a refit that forgets the container is caught.
 """
 import importlib.util
 import json
@@ -28,7 +28,7 @@ PARAMS = ("A", "S", "Nstar", "n_min", "n_max")
 
 
 def _published_curves():
-    if os.environ.get("ECOMCOMPUTE_LIVE_CURVES") == "1":
+    if os.environ.get("ECOMPUTE_LIVE_CURVES") == "1":
         with urllib.request.urlopen(CURVES_URL, timeout=30) as r:
             return json.loads(r.read().decode("utf-8"))
     return SNAPSHOT

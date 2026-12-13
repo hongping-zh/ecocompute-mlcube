@@ -20,4 +20,4 @@ jobs:
         with:
           python-version: "3.10"
       - run: pip install -r requirements-dev.txt
-      - run: ECOMCOMPUTE_LIVE_CURVES=1 pytest -q tests/test_reference_sync.py
+      - run: ECOMPUTE_LIVE_CURVES=1 pytest -q tests/test_reference_sync.py

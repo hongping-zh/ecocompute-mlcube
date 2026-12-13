@@ -41,11 +41,11 @@ class PowerSampler(threading.Thread):
         self._stop = threading.Event()
 
     def run(self):
-        t0 = time.time()
+        t0 = time.monotonic()
         while not self._stop.is_set():
             try:
                 mw = self.pynvml.nvmlDeviceGetPowerUsage(self.handle)
-                self.samples.append((time.time() - t0, mw / 1000.0))
+                self.samples.append((time.monotonic() - t0, mw / 1000.0))
             except Exception:
                 pass
             time.sleep(self.period)
@@ -128,13 +128,13 @@ def main():
 
         sampler = PowerSampler(handle, hz=HZ)
         sampler.start()
-        t0 = time.time()
+        t0 = time.monotonic()
         total_tokens = 0
         for i in range(ITERATIONS):
             out = model.generate(**prompt, **gen_kwargs)
             total_tokens += (out.shape[1] - prompt["input_ids"].shape[1])
         torch.cuda.synchronize()
-        wall = time.time() - t0
+        wall = time.monotonic() - t0
         sampler.stop()
 
     if len(sampler.samples) < 2:

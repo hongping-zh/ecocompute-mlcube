@@ -9,6 +9,7 @@ and the watts-vs-milliwatts units trap.
 import importlib.util
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -175,3 +176,32 @@ def test_sampler_exposes_a_trace_clock(monkeypatch):
     end = s.elapsed()
     assert 0.0 < mid <= end < 1.0
     assert s.samples and all(0.0 <= t <= end for t, _ in s.samples)
+
+
+def test_sampler_durations_survive_a_wall_clock_step(monkeypatch):
+    """Same guard as the NVML sampler: the trace clock is monotonic, so a
+    wall-clock step (NTP, manual date change) never skews sample timestamps."""
+    monkeypatch.setattr(ecc, "_rocm_smi_json", lambda *a, **k: ROCM6_POWER)
+    wall = {"t": 1_000_000.0}
+
+    def jumpy_wall_time():
+        wall["t"] += 0.01
+        if wall["t"] > 1_000_000.5:
+            wall["t"] -= 3600.0
+        return wall["t"]
+
+    shim = types.ModuleType("time")
+    shim.monotonic = time.monotonic
+    shim.sleep = time.sleep
+    shim.time = jumpy_wall_time
+    monkeypatch.setattr(ecc, "time", shim)
+
+    s = ecc.ROCmPowerSampler(hz=100)
+    s.start()
+    time.sleep(0.2)
+    s.stop()
+    assert len(s.samples) >= 2
+    ts = [t for t, _ in s.samples]
+    assert all(t >= 0.0 for t in ts)
+    assert ts == sorted(ts)
+    assert 0.0 < s.elapsed() < 5.0
