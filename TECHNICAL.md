@@ -77,6 +77,7 @@ The report schema is defined in [`schema/energy.schema.json`](schema/energy.sche
 - `power_trace` — sidecar file metadata (schema 1.3)
 - `thermal` — GPU temperature at measurement start/end/peak (schema 1.3-r5)
 - `engine` — inference engine identity (schema 1.3-r6)
+- `fp16_avg_power_watts` / `fp16_throughput_tokens_per_s` — the FP16 arm's own power and throughput (schema 1.3, added 2026-12, optional). They make the headline checkable: `vs_fp16_energy_pct = (P_q / P_fp16) × (T_fp16 / T_q) − 1`. Reports written before the fields existed simply omit them.
 
 ---
 
