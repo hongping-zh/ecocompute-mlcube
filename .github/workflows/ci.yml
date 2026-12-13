@@ -31,6 +31,19 @@ jobs:
             exit 1
           fi
 
+  release-pins:
+    name: release pins agree
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      # quickstart.sh, run.sh and the docs each spell the tag out; they had
+      # drifted to r4/r5/r6/r7 at once. A stale pointer sends users to an older
+      # immutable asset with no error, so every pointer must move together.
+      - run: python3 tools/check_release_pins.py
+
   cpu-image:
     name: CPU image + MLCube contract
     runs-on: ubuntu-latest
