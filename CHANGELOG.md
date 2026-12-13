@@ -11,6 +11,12 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
 
 ## Unreleased
 
+- **Release pointers unified; CI now enforces it.** `quickstart.sh` said r4,
+  `run.sh` r6, `SECURITY.md` and `.zenodo.json` r5, while README, QUICKSTART
+  and TECHNICAL said r7 — four "current release" answers in one tree, and the
+  site's one-liner ended up executing the r4 quickstart. Every pointer now
+  says r7, and `tools/check_release_pins.py` (run in CI) fails when they
+  disagree. No release asset changed; moving to r8 is a separate release step.
 - **`tools/doctor.py` — one command, plain-language prerequisite diagnosis.**
   Checks python version, NVML bindings, GPU visibility, driver, per-device
   MIG mode / power limit / SM+memory clocks, free VRAM against the smallest

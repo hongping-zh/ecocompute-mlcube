@@ -182,6 +182,10 @@ incident of 2026-10-28 was caught only after publication):
   release assets (e.g. `syft <image> -o cyclonedx-json > sbom.cdx.json`)
   — r3 shipped one, r4/r5 shipped without, which the README then overstated.
   A release without an SBOM is not complete.
+- run `python3 tools/check_release_pins.py` after bumping the tag: the
+  `quickstart.sh` header, `run.sh`, `README.md`, `QUICKSTART.md`,
+  `SECURITY.md`, `.zenodo.json` and `TECHNICAL.md` must all name the same
+  release (CI runs it too; in 2026-12 they coexisted as r4/r5/r6/r7).
 
 ## Project roles and decision process
 
