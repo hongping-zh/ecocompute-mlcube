@@ -17,6 +17,13 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   site's one-liner ended up executing the r4 quickstart. Every pointer now
   says r7, and `tools/check_release_pins.py` (run in CI) fails when they
   disagree. No release asset changed; moving to r8 is a separate release step.
+- **Reports keep the FP16 arm's power and throughput.** `results` gains two
+  optional fields, `fp16_avg_power_watts` and
+  `fp16_throughput_tokens_per_s`, so
+  `vs_fp16_energy_pct = (P_q/P_fp16) × (T_fp16/T_q) − 1` can be re-derived
+  and read as a power effect vs a throughput effect. Additive and optional:
+  schema_version stays `ecocompute-energy/1.3`, old reports validate exactly
+  as before, and the fields simply appear in newly measured reports.
 - **`tools/doctor.py` — one command, plain-language prerequisite diagnosis.**
   Checks python version, NVML bindings, GPU visibility, driver, per-device
   MIG mode / power limit / SM+memory clocks, free VRAM against the smallest

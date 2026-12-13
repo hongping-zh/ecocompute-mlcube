@@ -119,6 +119,8 @@
         "vs_fp16_energy_pct": {"type": ["number", "null"], "description": "signed % vs FP16; negative = quantization saves energy"},
         "avg_power_watts": {"type": ["number", "null"]},
         "throughput_tokens_per_s": {"type": ["number", "null"]},
+        "fp16_avg_power_watts": {"type": ["number", "null"], "description": "Optional (schema 1.3, added 2026-12): mean GPU-package power of the FP16 baseline arm measured in the same run. Together with fp16_throughput_tokens_per_s it lets vs_fp16_energy_pct be re-derived as (avg_power_watts / fp16_avg_power_watts) * (fp16_throughput_tokens_per_s / throughput_tokens_per_s) - 1, i.e. separates the power and throughput contributions. Absent on reports written before this field existed; absence is not an error."},
+        "fp16_throughput_tokens_per_s": {"type": ["number", "null"], "description": "Optional (schema 1.3, added 2026-12): decode throughput of the FP16 baseline arm measured in the same run. See fp16_avg_power_watts for the decomposition identity; absent on older reports."},
         "basis": {"type": "string", "enum": ["measured", "interpolated", "extrapolated", "unavailable"]},
         "note": {"type": "string"}
       }

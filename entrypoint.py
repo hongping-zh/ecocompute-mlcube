@@ -1223,6 +1223,14 @@ def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
         if fp16_measured and measured["energy_per_token_mj"]:
             base = fp16_measured["energy_per_token_mj"]
             report["results"]["fp16_energy_per_token_mj"] = base
+            # Keep the FP16 arm's two components, not just its product: with
+            # both arms' power and throughput the delta can be re-derived as
+            # (P_q/P_fp16) * (T_fp16/T_q) - 1 and read as a power effect vs a
+            # throughput effect, instead of taking vs_fp16_energy_pct on faith.
+            report["results"]["fp16_avg_power_watts"] = fp16_measured.get(
+                "avg_power_watts")
+            report["results"]["fp16_throughput_tokens_per_s"] = fp16_measured.get(
+                "throughput_tokens_per_s")
             report["results"]["vs_fp16_energy_pct"] = round(
                 (measured["energy_per_token_mj"] - base) / base * 100.0, 1)
         quality = build_quality(p, measured, fp16_measured)
