@@ -80,6 +80,24 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   violation, and a declared rate more than 20 % above what the timestamps
   show is flagged — a 1 Hz sidecar can no longer ride a declared 10 Hz to
   `dataset-eligible`. Six new regression tests pin the probes.
+- **The sampler now delivers and declares the achieved rate — §4.1.2 has a
+  container side too.** Re-validating the issue #52 A800 bundle against the
+  new check surfaced that the container itself had been violating the clause
+  it enforces: the loop slept *after* each read, so a "10 Hz" sampler
+  delivered 8.6-8.9 Hz on a real host (every pre-fix measure-window sidecar
+  implies it — up to 47 stalls of ≥0.15 s per 83 s window on the A800), while
+  the report echoed the *requested* 10. Pacing is now deadline-based (read
+  time is absorbed into the wait, a stalled tick resyncs instead of
+  bursting), the sampler paces `SAMPLE_PACE_HEADROOM` (1.5x) above the
+  requested floor so scheduling jitter cannot pull the achieved rate under
+  10 Hz, and `measurement.sample_rate_hz` / `power_trace.sample_rate_hz`
+  record the ACHIEVED rate — the lower arm's, rounded — as the protocol
+  requires. A host that cannot sustain 10 Hz now surfaces that instead of
+  hiding it. Reports produced before this fix (declared 10, timestamps
+  ~8.6-8.9 Hz) fail the §4.1.2 check; their energy numbers remain honest
+  integrations — re-measure for L0 conformance. Three new regression tests,
+  one of which pins read-time absorption against the old sleep-after-read
+  shape.
 - **One dataset answer: v1.2.0 (`10.5281/zenodo.24709376`).** Every
   current-facing surface now names the same dataset: `provenance.dataset_doi`
   moves to the v1.2.0 version DOI, and the seed rows behind the no-GPU

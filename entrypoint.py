@@ -353,6 +353,13 @@ class PowerSampler(threading.Thread):
 
     def run(self):
         consecutive = 0
+        # Deadline-based pacing. Sleeping AFTER the read charges every tick the
+        # read's own duration, so a loop "configured for 10 Hz" actually
+        # delivered 8.6-8.9 Hz on a real A800 host (issue #52 bundle) - below
+        # protocol 4.1.2's ACHIEVED floor. Sleeping to an absolute deadline
+        # absorbs read time and per-tick scheduler overshoot instead of
+        # accumulating them.
+        next_due = time.monotonic()
         while not self._stop_evt.is_set():
             try:
                 mw = self._pynvml.nvmlDeviceGetPowerUsage(self.handle)  # milliwatts
@@ -378,7 +385,17 @@ class PowerSampler(threading.Thread):
                     else:
                         self.error = f"NVML power telemetry unavailable: {e}"
                     break
-            time.sleep(self.period)
+            next_due += self.period
+            delay = next_due - time.monotonic()
+            if delay > 0:
+                if self._stop_evt.wait(delay):
+                    break
+            elif -delay >= self.period:
+                # Fell a whole tick behind (GIL/scheduler stall): resync to the
+                # clock rather than burst-catch-up. Bursting would emit gaps
+                # shorter than the period and misstate the achieved rate the
+                # report is required to record (4.1.2).
+                next_due = time.monotonic()
 
     def stop(self):
         self._stop_evt.set()
@@ -392,6 +409,19 @@ class PowerSampler(threading.Thread):
 
     def avg_watts(self):
         return sum(w for _, w in self.samples) / len(self.samples) if self.samples else 0.0
+
+
+def _achieved_sample_rate_hz(samples):
+    """(n-1)/span over a sampler's own timestamps — the ACHIEVED rate, which
+    protocol 4.1.2 requires the report to record (not the requested one).
+    Timestamps are the %.3f-quantized values the sidecar CSV carries, so a
+    validator re-deriving the rate from the file gets the same number."""
+    if len(samples) < 2:
+        return None
+    span = samples[-1][0] - samples[0][0]
+    if span <= 0:
+        return None
+    return round((len(samples) - 1) / span, 3)
 
 
 # --- ROCm telemetry (issue #27) ---------------------------------------------
@@ -701,6 +731,12 @@ def _read_gpu_temperature(pynvml, handle):
 # now does both by default, so a default report satisfies the clause instead of
 # leaning on the fixed-order deviation it used to ship.
 DEFAULT_COOLDOWN_MAX_S = 240
+
+# Protocol 4.1.2 grades the ACHIEVED sampling rate (>= 10 Hz). Even with
+# deadline pacing, host scheduling jitter costs several percent of ticks (the
+# issue #52 A800 bundle lost ~7 % to multi-hundred-ms stalls), so the sampler
+# paces above the requested floor and the report declares what it achieved.
+SAMPLE_PACE_HEADROOM = 1.5
 COOLDOWN_POLL_S = 2.0
 COOLDOWN_WATT_MARGIN = 6.0
 COOLDOWN_TEMP_MARGIN = 5.0
@@ -894,6 +930,7 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
                                 max_wait_s=cooldown_max_s)
     temp_start = _read_gpu_temperature(pynvml, handle)
     temp_peak = temp_start  # track peak as we go
+    pace_hz = hz * SAMPLE_PACE_HEADROOM
 
     # Optional whole-run power trace (schema 1.3). Started BEFORE the tokenizer/
     # model load so that, unlike every published bitsandbytes report so far, the
@@ -903,7 +940,7 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
     # give_up_after=0: the tracer is context, not a headline — it keeps
     # retrying through an outage so a transient NVML hiccup does not truncate
     # the whole-run sidecar after the window has already passed.
-    tracer = PowerSampler(handle, hz=hz, give_up_after=0) if trace else None
+    tracer = PowerSampler(handle, hz=pace_hz, give_up_after=0) if trace else None
     phases = {}
     result = None
     try:
@@ -948,7 +985,7 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
 
         if tracer:
             phases["measure_start_s"] = tracer.elapsed()
-        sampler = PowerSampler(handle, hz=hz)
+        sampler = PowerSampler(handle, hz=pace_hz)
         sampler.start()
         t0 = time.monotonic()
         total_new = 0
@@ -1006,6 +1043,11 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
             "throughput_tokens_per_s": round(total_new / wall, 1) if wall else None,
             "wall_seconds": round(wall, 3),
             "dropped_samples": sampler.dropped,
+            # The ACHIEVED rate over this arm's window (protocol 4.1.2 requires
+            # the report to record it, not the requested rate). The report
+            # declares the lower arm's value; the validator re-derives both
+            # from the sidecar timestamps.
+            "sample_rate_achieved_hz": _achieved_sample_rate_hz(sampler.samples),
             "thermal": {
                 "mode": thermal_mode,
                 "basis": "measured" if temp_start is not None else "unavailable",
@@ -1147,8 +1189,8 @@ def verify_sidecar_block(csv_path, phases=None, full_window=False):
       whole-run trace (with a half-millisecond tolerance for timestamp
       rounding). The integral is then an independent re-cut, NOT the
       headline: the whole-run stream and the dedicated sampler are two
-      unsynchronized 10 Hz streams, so their window integrals differ by
-      sampling-phase noise.
+      unsynchronized streams at the same nominal pacing rate, so their
+      window integrals differ by sampling-phase noise.
     """
     with open(csv_path, "rb") as f:
         raw = f.read()
@@ -1207,8 +1249,8 @@ def verify_sidecar_block(csv_path, phases=None, full_window=False):
                   "total_energy_joules — round to 3 decimals to compare"
                   if full_window else
                   "; an independent re-cut of the whole-run trace, not the "
-                  "source of the reported energy (two unsynchronized 10 Hz "
-                  "streams differ by sampling-phase noise)")),
+                  "source of the reported energy (two unsynchronized streams "
+                  "differ by sampling-phase noise)")),
     }
     return block
 
@@ -1240,7 +1282,7 @@ def build_power_trace_block(files, sample_rate_hz):
             "from before model load, so generation-only and whole-process "
             "windows can both be re-cut from it without re-running; its integral "
             "is an independent re-cut, not the reported figure (two "
-            "unsynchronized 10 Hz streams differ by sampling-phase noise)"
+            "unsynchronized streams differ by sampling-phase noise)"
         ),
         "files": files,
         "note": POWER_TRACE_NOTE,
@@ -1294,6 +1336,18 @@ def _build_thermal_block(p, measured, amd_gpu):
     }
 
 
+def _report_sample_rate_hz(p, measured, fp16_measured):
+    """The ACHIEVED rate to declare in the report (protocol 4.1.2: achieved,
+    not requested). Conservative across arms — the lowest window's achieved
+    rate — so no arm's sidecar sits below the declared number. Falls back to
+    the requested rate only for report shapes with no on-device arm."""
+    rates = [m.get("sample_rate_achieved_hz") for m in (measured, fp16_measured)
+             if m and m.get("sample_rate_achieved_hz")]
+    if rates:
+        return int(round(min(rates)))
+    return int(p.get("sample_rate_hz", 10))
+
+
 def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
                  amd_gpu=None, fp16_error=None):
     arch = norm_arch(p["gpu_arch"])
@@ -1335,7 +1389,7 @@ def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
         "measurement": {
             "method": ("NVML on-device power sampling" if measured
                        else "reference estimate from published dataset (no on-device measurement)"),
-            "sample_rate_hz": int(p.get("sample_rate_hz", 10)),
+            "sample_rate_hz": _report_sample_rate_hz(p, measured, fp16_measured),
             # 4.4: the window definition MUST travel with every energy claim.
             "window": "generation",
             "window_note": (
@@ -1794,7 +1848,7 @@ def run(args):
             descriptor.update(verify_sidecar_block(window_csv, full_window=True))
             trace_files.append(descriptor)
         report["power_trace"] = build_power_trace_block(
-            trace_files, int(p.get("sample_rate_hz", 10)))
+            trace_files, report["measurement"]["sample_rate_hz"])
         print("[ecocompute-mlcube] wrote power trace sidecars: %s "
               "(measure-window files re-derive the reported energy bit-for-bit; "
               "whole-run files can be re-cut post hoc)"
@@ -1946,7 +2000,13 @@ def _add_run_args(parser):
     parser.add_argument("--tokens", type=int, default=None)
     parser.add_argument("--iterations", type=int, default=None)
     parser.add_argument("--warmup", type=int, default=None)
-    parser.add_argument("--sample_rate_hz", type=int, default=None)
+    parser.add_argument("--sample_rate_hz", type=int, default=None,
+                        help="floor for the NVML sampling rate (protocol 4.1.2 "
+                             "requires an ACHIEVED rate >= 10 Hz). The sampler "
+                             "paces %.1fx above the floor so host scheduling "
+                             "jitter cannot push the achieved rate below it; "
+                             "the report declares the achieved rate."
+                             % SAMPLE_PACE_HEADROOM)
     parser.add_argument("--context_length", type=int, default=None)
     parser.add_argument("--thermal_mode", default=None, choices=[None, "cold", "steady"],
                         help="label for the thermal state YOU established before the run "

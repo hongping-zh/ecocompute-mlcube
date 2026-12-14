@@ -590,6 +590,53 @@ def test_power_trace_block_is_schema_valid_and_pins_the_window():
     assert errors == []
 
 
+def test_power_sampler_deadline_pacing_absorbs_read_time():
+    """§4.1.2 grades the ACHIEVED rate. A 20 ms read at a 50 ms period must
+    still deliver ~20 Hz: deadline-based pacing folds the read into the
+    remaining wait. Sleep-after-read charges every tick the read (14.3 Hz
+    here) — the old behaviour that made a "10 Hz" loop deliver 8.6-8.9 Hz on
+    a real A800 host (issue #52 bundle)."""
+    fake = types.ModuleType("pynvml")
+
+    def _slow_read(_h):
+        time.sleep(0.02)
+        return 200_000
+
+    fake.nvmlDeviceGetPowerUsage = _slow_read
+    sys.modules["pynvml"] = fake
+    try:
+        s = ecc.PowerSampler(handle=object(), hz=20)
+        s.start()
+        time.sleep(1.0)
+        s.stop()
+    finally:
+        del sys.modules["pynvml"]
+    achieved = ecc._achieved_sample_rate_hz(s.samples)
+    assert achieved is not None and achieved >= 17.0, (
+        "achieved %.1f Hz: read time is being charged to the period" % achieved)
+
+
+def test_achieved_rate_helper_reads_the_sampler_timestamps():
+    rows = [(0.0, 1.0), (0.1, 2.0), (0.2, 1.5), (0.3, 1.0)]
+    assert ecc._achieved_sample_rate_hz(rows) == 10.0
+    assert ecc._achieved_sample_rate_hz(rows[:3]) == 10.0
+    assert ecc._achieved_sample_rate_hz(rows[:1]) is None
+    assert ecc._achieved_sample_rate_hz([(0.1, 1.0), (0.1, 2.0)]) is None
+
+
+def test_report_declares_the_achieved_not_requested_rate():
+    """4.1.2: the report MUST record the achieved rate. Two arms at 13.4 /
+    13.2 Hz declare 13 (the lower arm) — never the requested 10 — so no arm's
+    sidecar sits below the declared number."""
+    params = ecc.load_params(_ns(gpu_arch="ada", params_b=3, precision="NF4"))
+    report = ecc.build_report(
+        params, measured=_measured(sample_rate_achieved_hz=13.4), ref=None,
+        fp16_measured=_measured(energy_per_token_mj=30.0,
+                                sample_rate_achieved_hz=13.2))
+    jsonschema.validate(report, SCHEMA)
+    assert report["measurement"]["sample_rate_hz"] == 13
+
+
 def test_power_sampler_exposes_a_trace_clock_for_phase_markers():
     """elapsed() gives phase markers a common clock with the sample timestamps."""
     fake = types.ModuleType("pynvml")
