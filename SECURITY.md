@@ -3,7 +3,7 @@
 ## Supported release
 
 Only the latest tagged release receives fixes. At the time of writing this is
-`schema-1.3-r7`.
+`schema-1.3-r8`.
 
 ## Reporting a vulnerability
 

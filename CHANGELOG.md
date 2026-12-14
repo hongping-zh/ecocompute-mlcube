@@ -9,7 +9,7 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
-## Unreleased
+## schema-1.3-r8 (2026-12-14)
 
 - **Drift mirror resynced with the published curve.** `entrypoint.REFERENCE` and
   `tests/data/curves.snapshot.json` still carried `ampere / NF4 / Nstar = 89.9821`
@@ -17,14 +17,14 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   so `ECOMPUTE_LIVE_CURVES=1 pytest tests/test_reference_sync.py` — and the weekly
   curves-drift workflow — would fail. Both now mirror the published file; ΔE is
   unaffected (`S = 0` makes `Nstar` inert on this curve). Note: the `schema-1.3-r7`
-  release assets still embed the old value; carrying this onto the release train
-  belongs to the next tag (r8 candidate).
+  release assets still embed the old value; this release carries the fix onto
+  the train.
 - **Release pointers unified; CI now enforces it.** `quickstart.sh` said r4,
   `run.sh` r6, `SECURITY.md` and `.zenodo.json` r5, while README, QUICKSTART
   and TECHNICAL said r7 — four "current release" answers in one tree, and the
   site's one-liner ended up executing the r4 quickstart. Every pointer now
   says r7, and `tools/check_release_pins.py` (run in CI) fails when they
-  disagree. No release asset changed; moving to r8 is a separate release step.
+  disagree. No release asset changed; this release carries the pointers on r8.
 - **Reports keep the FP16 arm's power and throughput.** `results` gains two
   optional fields, `fp16_avg_power_watts` and
   `fp16_throughput_tokens_per_s`, so
@@ -62,8 +62,8 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   case, pinned to the issue's real numbers (7831.968186 J / 8665.838637 J
   over 2560 tokens). Validator-only: reports and the schema are unchanged;
   the `tools/validate.py` pin moves (TECHNICAL.md "Pinned artifacts") and
-  ships with the next patch release — Action users pinning `validator-ref`
-  to `schema-1.3-r7` must bump it.
+  ships with this release — Action users pinning `validator-ref`
+  to `schema-1.3-r7` must bump it to `schema-1.3-r8`.
 - **4.7.7 hardening after review of the fix (issue #52).** Three ways past
   the first cut, closed one by one. (1) The FP16 headline link silently
   skipped when `results.tokens_generated` was absent, `null`, `0` or
@@ -126,6 +126,12 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   lists `results.fp16_avg_power_watts` /
   `results.fp16_throughput_tokens_per_s` as `results` fields instead of
   top-level blocks.
+- **Pinned artifact hashes re-derived from the tagged bytes.** The r8 asset
+  set is the first to pin the post-fix validator (`tools/validate.py`,
+  `f5a648e0…`) and the current schema (`schema/energy.schema.json`,
+  `d8830b5f…`; the two optional #55 `results` fields), alongside this
+  release's `quickstart.sh`. Both values are listed under "Pinned artifacts"
+  in TECHNICAL.md.
 
 ## schema-1.3-r7 (2026-11-30)
 

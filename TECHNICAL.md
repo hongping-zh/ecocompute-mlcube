@@ -277,11 +277,11 @@ python3 entrypoint.py validate ecocompute-out/energy.json --profile v1.1-core
 
 **Provenance container identity (optional).** `provenance.code_commit` and `provenance.image` record the commit and image reference the producing container was built from, injected as Docker build args (`ECOMPUTE_CODE_COMMIT` / `ECOMPUTE_IMAGE_REF` → ENV, read by the entrypoint). A bare local run records `"unavailable"` honestly. These fields are **traceability, not endorsement**: whoever runs the build stamps the values, anyone can rebuild an image with arbitrary strings, and the validator (clause 5.4) checks only their shape — a non-empty string, never the truth. Schema-wise they are optional typed properties of the provenance object.
 
-**Pinned artifacts** (sha256 over the committed repository bytes, not a CRLF working-tree checkout; current since the 1.3-r7 validator rewrite in commit `202ffe0`, plus the exit-64 usage de-collision in the r6 release, the 4.7.5 co-location gate in `91cf8a4`, the Q4_0 enum extension in `cf7b8923`, and the issue #52 two-arm 4.7.7 fix with its review hardening):
-- Report schema SHA-256: `ba21fa17c04935cb24753a3d2d31b70ecc8bc4257b0cceec419a983d4819c2b5`
+**Pinned artifacts** (sha256 over the committed repository bytes, not a CRLF working-tree checkout; the values below reflect the 1.3-r7 validator rewrite in commit `202ffe0`, the exit-64 usage de-collision in the r6 release, the 4.7.5 co-location gate in `91cf8a4`, the Q4_0 enum extension in `cf7b8923`, the two optional #55 `results` fields, and the issue #52 two-arm 4.7.7 fix with its review hardening):
+- Report schema SHA-256: `d8830b5f3443d9ce46039906c3893032a8d1042c6795dd7f3c353cda148819ae`
 - `tools/validate.py` SHA-256: `f5a648e00c434525c286cb09651d76f59e7926950477c113d071c1e184b96456`
 
-The schema hash matches the `SHA256SUMS` assets on the schema-1.3-r7 release page. The validator hash is the current post-fix file: the r7 release asset still carries the pre-fix validator (which flags every valid two-arm report — issue #52, see CHANGELOG), and the next patch release's `SHA256SUMS` / `SHA256SUMS.all` will pin the hashes above, alongside that release's `quickstart.sh`.
+The schema hash changed additively since r7 (two optional `results` fields from #55; `schema_version` stays `ecocompute-energy/1.3`). The validator hash is the post-fix file: the r7 assets predate the two-arm 4.7.7 fix (issue #52, see CHANGELOG). The `schema-1.3-r8` release's `SHA256SUMS` / `SHA256SUMS.all` are the first asset set to pin the hashes above, alongside that release's `quickstart.sh`.
 
 ---
 
