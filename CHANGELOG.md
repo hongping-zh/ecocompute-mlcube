@@ -9,7 +9,7 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
-## Unreleased (after schema-1.3-r8)
+## schema-1.3-r9 (2026-12-14)
 
 - **Protocol 4.6.2 is now behaviour, not a footnote: randomized arm order +
   enforced cooldown.** The container used to run a fixed order (target, then
@@ -43,8 +43,8 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   meant to protect, that the dry-run answer matches the published curve.
   Re-fits no longer need a manual hand-copy to stay green, and an inert
   parameter can no longer wedge it. The `schema-1.3-r8` assets still embed
-  `200.0`; ΔE is identical (`S = 0`), and the next release carries the null
-  form.
+  `200.0`; ΔE is identical (`S = 0`), and this release's assets carry the
+  null form.
 - **A degraded measurement can no longer pass silently as clean.** Three
   failure modes from the 2026-12 review, closed where they originate.
   (1) The generation-window sampler only set an error when it had *zero*
@@ -105,6 +105,13 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   (v1.1.0, `10.5281/zenodo.19647290`); `.zenodo.json`, `TECHNICAL.md` and the
   shipped examples follow. Historical reports and fixtures keep the DOI they
   were measured under.
+- **CI expects the exit-code contract it documents.** The two no-GPU
+  contract jobs (`docker run` and `mlcube run`) predate the r9 exit-code
+  contract and treated the deliberate no-GPU fallback (exit 4) as a job
+  failure even though the report was written and honest — main went red
+  on the r9 candidate commits. Both jobs now assert exit 4 and continue
+  to the report assertions; passing `--dry_run` (exit 0) would have
+  hidden the contract instead of pinning it. Workflow-only.
 
 ## schema-1.3-r8 (2026-12-14)
 
