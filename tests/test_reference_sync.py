@@ -22,7 +22,8 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
-SNAPSHOT = json.loads((REPO / "tests" / "data" / "curves.snapshot.json").read_text())
+SNAPSHOT = json.loads((REPO / "tests" / "data" / "curves.snapshot.json")
+                      .read_text(encoding="utf-8"))
 CURVES_URL = SNAPSHOT["_source"]
 
 _spec = importlib.util.spec_from_file_location("ecc_entrypoint_sync",
