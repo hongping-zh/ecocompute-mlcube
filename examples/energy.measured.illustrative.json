@@ -56,13 +56,14 @@
     "basis": "measured",
     "warmup_runs": 2,
     "cooldown_s": 120.0,
+    "cooldown_converged": true,
     "temperature_start_c": 32,
     "temperature_steady_c": null,
     "temperature_end_c": 45,
     "temperature_peak_c": 48,
     "steady_state_reached": false,
-    "arm_order": "fixed: target precision first, then the FP16 baseline",
-    "note": "Arm order is fixed, a disclosed deviation from 4.6.2 randomization: the target precision was measured first, then the FP16 baseline, in one session. The 120 s cooldown was managed by the operator outside the container (the container itself enforces no inter-arm wait; its own reports record cooldown_s: 0). Steady state was not reached within the warm-up budget; peak recorded instead."
+    "arm_order": "randomized",
+    "note": "Arm order: randomized (seed 123456789): FP16 baseline first, then NF4. Protocol 4.6.2: an enforced cooldown to idle ran before this arm (120.0 s, the card returned to its idle reference). The container does not verify steady state, so steady_state_reached: false is recorded as the honest value (4.6.4); bringing the card to the thermal state you intend to report is the operator's responsibility (protocol 4.6, mode: cold)."
   },
   "power_trace": {
     "format": "csv",

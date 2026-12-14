@@ -30,6 +30,7 @@ import hashlib
 import json
 import os
 import platform
+import random
 import re
 import subprocess
 import sys
@@ -681,6 +682,143 @@ def _read_gpu_temperature(pynvml, handle):
         return None
 
 
+# ------------------------------------------------- protocol 4.6 thermal session --
+# 4.6.2 is a pair of MUSTs: "Arms MUST be separated by an enforced cooldown; the
+# arm order MUST be randomised or counterbalanced." The reference implementation
+# now does both by default, so a default report satisfies the clause instead of
+# leaning on the fixed-order deviation it used to ship.
+DEFAULT_COOLDOWN_MAX_S = 240
+COOLDOWN_POLL_S = 2.0
+COOLDOWN_WATT_MARGIN = 6.0
+COOLDOWN_TEMP_MARGIN = 5.0
+IDLE_SAMPLE_S = 8.0
+
+
+def measure_idle_reference(pynvml, handle, seconds=IDLE_SAMPLE_S, poll_s=1.0):
+    """(idle_watts, idle_temp_c): the card's idle reference before any arm runs.
+
+    The minimum power over the sample window is the most stable estimate of
+    "nothing is running"; the median temperature avoids one spurious reading.
+    Either value may be None (a card without a temperature sensor).
+    """
+    watts, temps = [], []
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < seconds:
+        try:
+            watts.append(pynvml.nvmlDeviceGetPowerUsage(handle) / 1000.0)
+        except Exception:
+            pass
+        t = _read_gpu_temperature(pynvml, handle)
+        if t is not None:
+            temps.append(t)
+        time.sleep(poll_s)
+    return (min(watts) if watts else None,
+            sorted(temps)[len(temps) // 2] if temps else None)
+
+
+def cooldown_to_idle(pynvml, handle, idle_watts, idle_temp_c,
+                     max_wait_s=DEFAULT_COOLDOWN_MAX_S, poll_s=COOLDOWN_POLL_S,
+                     watt_margin=COOLDOWN_WATT_MARGIN, temp_margin=COOLDOWN_TEMP_MARGIN):
+    """Enforced inter-arm cooldown (protocol 4.6.2): wait until the card is back
+    near the idle reference and record whether it actually got there.
+
+    A fixed sleep is not an enforced cooldown — convergence is recorded, so a
+    wait that times out shows up in the report (cooldown_converged: false)
+    instead of hiding in a footnote.
+    """
+    t0 = time.monotonic()
+    watts = temp = None
+    if max_wait_s <= 0 or idle_watts is None:
+        return {"waited_s": 0.0, "converged": False, "watts": None, "temp_c": None,
+                "idle_watts": idle_watts, "idle_temp_c": idle_temp_c,
+                "max_wait_s": max_wait_s}
+    while time.monotonic() - t0 < max_wait_s:
+        try:
+            watts = pynvml.nvmlDeviceGetPowerUsage(handle) / 1000.0
+        except Exception:
+            watts = None
+        temp = _read_gpu_temperature(pynvml, handle)
+        power_ok = watts is not None and watts <= idle_watts + watt_margin
+        temp_ok = idle_temp_c is None or temp is None or temp <= idle_temp_c + temp_margin
+        if power_ok and temp_ok:
+            break
+        time.sleep(poll_s)
+    waited = time.monotonic() - t0
+    converged = (watts is not None and watts <= idle_watts + watt_margin
+                 and (idle_temp_c is None or temp is None or temp <= idle_temp_c + temp_margin))
+    print("[ecocompute-mlcube] cooldown to idle: %.0f s -> %s W, %s C [%s]" % (
+        waited, "?" if watts is None else "%.1f" % watts,
+        "?" if temp is None else temp,
+        "idle" if converged else "NOT back to idle (timed out)"), file=sys.stderr)
+    return {"waited_s": round(waited, 1), "converged": bool(converged),
+            "watts": watts, "temp_c": temp, "idle_watts": idle_watts,
+            "idle_temp_c": idle_temp_c, "max_wait_s": max_wait_s}
+
+
+def session_idle_reference():
+    """(idle_watts, idle_temp_c) sampled once before any arm; (None, None) on failure.
+
+    A failed NVML pass here degrades the enforced cooldown to the disclosed
+    no-wait deviation (cooldown_s: 0) rather than aborting: the measurement
+    itself opens NVML again and fails loudly on its own if the card is unusable.
+    """
+    try:
+        import pynvml
+    except Exception:
+        return (None, None)
+    try:
+        pynvml.nvmlInit()
+        try:
+            return measure_idle_reference(pynvml, nvml_active_handle(pynvml))
+        finally:
+            pynvml.nvmlShutdown()
+    except Exception as e:
+        print("[ecocompute-mlcube] idle reference unavailable (%s); the enforced "
+              "cooldown degrades to a disclosed no-wait deviation "
+              "(cooldown_s: 0)." % e, file=sys.stderr)
+        return (None, None)
+
+
+def resolve_arm_order(precision, mode, seed=None):
+    """(arm_order_value, sequence_text, fp16_first): the session's arm order.
+
+    randomized (default): draw FP16-first vs target-first from a recorded seed,
+    so the session can be replayed with --arm_seed. fixed: the old behaviour,
+    as an explicit 4.6.2 deviation the report discloses.
+    """
+    if precision == "FP16":
+        return ("fixed: single arm (FP16 only - no order to randomize)",
+                "single arm: FP16 only", False)
+    if mode == "fixed":
+        return ("fixed: target precision first, then the FP16 baseline",
+                "fixed: %s first, then the FP16 baseline (a disclosed 4.6.2 deviation)" % precision,
+                False)
+    if seed is None:
+        seed = random.SystemRandom().randrange(1, 2**31)
+    fp16_first = random.Random(seed).random() < 0.5
+    seq = ("FP16 baseline first, then %s" % precision if fp16_first
+           else "%s first, then the FP16 baseline" % precision)
+    return "randomized", "randomized (seed %d): %s" % (seed, seq), fp16_first
+
+
+def thermal_session_note(sequence, cooldown, thermal_mode):
+    """The disclosure note every measured thermal block carries."""
+    if cooldown.get("waited_s"):
+        cool_txt = ("an enforced cooldown to idle ran before this arm (%s s%s)"
+                    % (cooldown["waited_s"],
+                       ", the card returned to its idle reference" if cooldown.get("converged")
+                       else "; the wait TIMED OUT without reaching it"))
+    else:
+        cool_txt = ("no enforced inter-arm cooldown wait ran (cooldown_s: 0; "
+                    "4.6.2's cooldown MUST is a disclosed deviation of this run)")
+    return (
+        "Arm order: %s. Protocol 4.6.2: %s. The container does not verify "
+        "steady state, so steady_state_reached: false is recorded as the honest "
+        "value (4.6.4); bringing the card to the thermal state you intend to "
+        "report is the operator's responsibility (protocol 4.6, mode: %s)."
+        % (sequence, cool_txt, thermal_mode))
+
+
 def _fit_prompt_to_context_length(tok, text, context_length):
     """Tokenize ``text``, then tile/truncate the ids to exactly ``context_length``.
 
@@ -696,7 +834,8 @@ def _fit_prompt_to_context_length(tok, text, context_length):
 
 
 def measure_once(model_name, precision, batch_size, tokens, iterations, warmup, hz,
-                 quality=None, trace=False, context_length=2048, thermal_mode="cold"):
+                 quality=None, trace=False, context_length=2048, thermal_mode="cold",
+                 cooldown_idle=None, cooldown_max_s=DEFAULT_COOLDOWN_MAX_S):
     """Load, (quantize,) warm up, then measure energy over `iterations` decode runs.
 
     Raises PowerUnsupportedError if the card cannot report power, so the caller can
@@ -705,6 +844,10 @@ def measure_once(model_name, precision, batch_size, tokens, iterations, warmup, 
     With ``trace=True`` a second sampler also records the whole run from *before*
     the model is loaded (sidecar power trace, schema 1.3); it never feeds the
     reported energy, which keeps coming from the generation-window sampler.
+
+    ``cooldown_idle`` = (idle_watts, idle_temp_c) from before the first arm:
+    protocol 4.6.2's enforced cooldown runs before every arm (up to
+    ``cooldown_max_s`` seconds) and its outcome lands in the thermal block.
     """
     import torch
     import pynvml
@@ -719,7 +862,8 @@ def measure_once(model_name, precision, batch_size, tokens, iterations, warmup, 
             pynvml, handle, gpu_name, model_name, precision, batch_size,
             tokens, iterations, warmup, hz, torch, AutoModelForCausalLM, AutoTokenizer,
             quality=quality, trace=trace, context_length=context_length,
-            thermal_mode=thermal_mode)
+            thermal_mode=thermal_mode, cooldown_idle=cooldown_idle,
+            cooldown_max_s=cooldown_max_s)
     finally:
         try:
             pynvml.nvmlShutdown()
@@ -730,8 +874,11 @@ def measure_once(model_name, precision, batch_size, tokens, iterations, warmup, 
 def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_size,
                          tokens, iterations, warmup, hz, torch,
                          AutoModelForCausalLM, AutoTokenizer, quality=None, trace=False,
-                         context_length=2048, thermal_mode="cold"):
-    # Thermal: read start temperature before anything else
+                         context_length=2048, thermal_mode="cold",
+                         cooldown_idle=None, cooldown_max_s=DEFAULT_COOLDOWN_MAX_S):
+    # Enforced cooldown first (4.6.2), then thermal start-of-run reading.
+    cooldown = cooldown_to_idle(pynvml, handle, *(cooldown_idle or (None, None)),
+                                max_wait_s=cooldown_max_s)
     temp_start = _read_gpu_temperature(pynvml, handle)
     temp_peak = temp_start  # track peak as we go
 
@@ -843,10 +990,11 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
                 "mode": thermal_mode,
                 "basis": "measured" if temp_start is not None else "unavailable",
                 "warmup_runs": warmup,
-                # The container enforces no inter-arm cooldown wait; 0 records
-                # that fact (4.6.1 requires the value to be recorded, not a
-                # nonzero wait to have happened).
-                "cooldown_s": 0,
+                # Protocol 4.6.2 enforced cooldown: the actual wait before this
+                # arm, and whether the card actually returned to its idle
+                # reference (a timed-out wait is recorded as such, not hidden).
+                "cooldown_s": cooldown["waited_s"],
+                "cooldown_converged": cooldown["converged"],
                 "temperature_start_c": temp_start,
                 "temperature_steady_c": None,  # steady detection not implemented; excused by the honest false below (4.6.4)
                 "temperature_end_c": temp_end,
@@ -895,21 +1043,20 @@ POWER_TRACE_NOTE = (
     "total_energy_joules is unchanged by this option."
 )
 
-# Protocol v1.1 4.6.2 asks for a randomized or counterbalanced arm order; the
-# session in main() runs a fixed one (target precision, then the FP16
-# baseline). A fixed order is a permitted DEVIATION as long as it is disclosed,
-# so the value travels with the note below (issue #29).
-ARM_ORDER_FIXED = "fixed: target precision first, then the FP16 baseline"
-
-THERMAL_MEASURED_NOTE = (
-    "Arm order is fixed, a disclosed deviation from 4.6.2 randomization: the "
-    "target precision is measured first, then the FP16 baseline, in one "
-    "session. The container performs no inter-arm cooldown wait (cooldown_s: 0 "
-    "records that fact; thermal-state management is the operator's "
-    "responsibility, protocol 4.6) and does not verify steady state "
+# Session facts that travel with the measured thermal block (protocol 4.6.2):
+# main() randomizes the arm order by default and runs an enforced cooldown to
+# idle before every arm; both outcomes land in the block. A caller that builds
+# a report without those facts gets the fixed-order fallback below — the old
+# behaviour, disclosed as the deviation it is.
+ARM_ORDER_UNRECORDED = ("fixed: target precision first, then the FP16 baseline "
+                        "(caller did not run a randomized session)")
+THERMAL_FALLBACK_NOTE = (
+    "Arm order is fixed, a disclosed deviation from 4.6.2 randomization: this "
+    "report was assembled without the randomized-session facts (the container "
+    "randomizes by default). The container does not verify steady state "
     "(steady_state_reached: false is the honest value, not a claim the "
-    "container is entitled to make; an operator who verified a steady "
-    "plateau externally may annotate the report)."
+    "container is entitled to make; an operator who verified a steady plateau "
+    "externally may annotate the report)."
 )
 
 
@@ -1093,15 +1240,17 @@ def _build_thermal_block(p, measured, amd_gpu):
             "basis": t.get("basis", "measured"),
             "warmup_runs": warmup_runs,
             "cooldown_s": t.get("cooldown_s"),
+            "cooldown_converged": t.get("cooldown_converged"),
             "temperature_start_c": t.get("temperature_start_c"),
             "temperature_steady_c": t.get("temperature_steady_c"),
             "temperature_end_c": t.get("temperature_end_c"),
             "temperature_peak_c": t.get("temperature_peak_c"),
             "steady_state_reached": t.get("steady_state_reached"),
-            # Session-level fact (main() runs the arms in this order), not a
-            # per-arm one, so it is recorded here rather than in measure_once.
-            "arm_order": ARM_ORDER_FIXED,
-            "note": THERMAL_MEASURED_NOTE,
+            # Session-level facts (main() picks the arm order and runs the
+            # cooldowns), attached to the measured dict there; the fallbacks
+            # disclose the fixed-order deviation for direct build_report calls.
+            "arm_order": t.get("arm_order", ARM_ORDER_UNRECORDED),
+            "note": t.get("note", THERMAL_FALLBACK_NOTE),
         }
 
     # No measurement (AMD, dry run, or failure): thermal unavailable
@@ -1110,6 +1259,7 @@ def _build_thermal_block(p, measured, amd_gpu):
         "basis": "unavailable",
         "warmup_runs": warmup_runs,
         "cooldown_s": None,
+        "cooldown_converged": None,
         "temperature_start_c": None,
         "temperature_steady_c": None,
         "temperature_end_c": None,
@@ -1297,6 +1447,10 @@ def load_params(args):
             p[k] = v
     if getattr(args, "thermal_mode", None):
         p["thermal_mode"] = args.thermal_mode
+    if getattr(args, "arm_order", None):
+        p["arm_order"] = args.arm_order
+    if getattr(args, "cooldown_max_s", None) is not None:
+        p["cooldown_max_s"] = args.cooldown_max_s
     if getattr(args, "quality_text", None):
         p["quality_text"] = args.quality_text
     if getattr(args, "no_quality_probe", False):
@@ -1316,6 +1470,8 @@ def load_params(args):
     p.setdefault("quality_seq_len", DEFAULT_QUALITY_SEQ_LEN)
     p.setdefault("power_trace", False)
     p.setdefault("thermal_mode", "cold")
+    p.setdefault("arm_order", "randomized")
+    p.setdefault("cooldown_max_s", DEFAULT_COOLDOWN_MAX_S)
     return p
 
 
@@ -1474,32 +1630,52 @@ def run(args):
     measure_error = None
     thermal_mode = getattr(args, "thermal_mode", None) or p.get("thermal_mode", "cold")
     if gpu_available() and not args.dry_run and not amd_gpu:
-        print("[ecocompute-mlcube] thermal (protocol 4.6): the container does not cool "
-              "the card between arms or verify a steady plateau — cooldown_s=0 and "
-              "steady_state_reached=false are recorded as the honest values; bring the "
-              "card to the thermal state you intend to report. Arm order is fixed "
-              "(target precision, then FP16), a disclosed 4.6.2 deviation.",
-              file=sys.stderr)
+        # Protocol 4.6.2: a randomized (recorded-seed) arm order and an enforced
+        # cooldown to the pre-session idle before every arm. Steady state stays
+        # unverified, so 4.6.4's honest steady_state_reached=false remains.
+        arm_mode = p.get("arm_order", "randomized")
+        cooldown_max_s = int(p.get("cooldown_max_s", DEFAULT_COOLDOWN_MAX_S))
+        arm_order, sequence, fp16_first = resolve_arm_order(
+            p["precision"], arm_mode, seed=getattr(args, "arm_seed", None))
+        print("[ecocompute-mlcube] thermal (protocol 4.6): arm order %s. An enforced "
+              "cooldown to the pre-session idle runs before every arm (up to %d s). "
+              "Steady state is not verified — steady_state_reached=false is recorded "
+              "as the honest value." % (sequence, cooldown_max_s), file=sys.stderr)
         if thermal_mode == "steady":
             print("[ecocompute-mlcube] --thermal_mode steady is a self-declaration: "
                   "nothing in the container detects a plateau, and the report will "
                   "still record steady_state_reached=false — if you verified one "
                   "externally, annotate the report yourself.", file=sys.stderr)
+        cooldown_idle = session_idle_reference()
         quality = resolve_quality(p)  # only the measuring path can score quality
         trace = bool(p.get("power_trace"))
+        arms = [("primary", p["precision"])]
+        if p["precision"] != "FP16":
+            arms.append(("fp16", "FP16"))
+        if fp16_first:
+            arms.reverse()
         try:
-            measured = measure_once(p["model_name"], p["precision"], int(p["batch_size"]),
-                                    int(p["tokens"]), int(p["iterations"]), int(p["warmup"]),
-                                    int(p["sample_rate_hz"]), quality=quality, trace=trace,
-                                    context_length=int(p.get("context_length", 2048)),
-                                    thermal_mode=thermal_mode)
-            if p["precision"] != "FP16":
-                fp16_measured = measure_once(p["model_name"], "FP16", int(p["batch_size"]),
-                                             int(p["tokens"]), int(p["iterations"]),
-                                             int(p["warmup"]), int(p["sample_rate_hz"]),
-                                             quality=quality, trace=trace,
-                                             context_length=int(p.get("context_length", 2048)),
-                                             thermal_mode=thermal_mode)
+            results = {}
+            for role, precision in arms:
+                results[role] = measure_once(
+                    p["model_name"], precision, int(p["batch_size"]),
+                    int(p["tokens"]), int(p["iterations"]), int(p["warmup"]),
+                    int(p["sample_rate_hz"]), quality=quality, trace=trace,
+                    context_length=int(p.get("context_length", 2048)),
+                    thermal_mode=thermal_mode, cooldown_idle=cooldown_idle,
+                    cooldown_max_s=cooldown_max_s)
+                th = results[role].get("thermal")
+                if th:
+                    # Session facts ride with every arm's block; the report uses
+                    # the primary arm's copy.
+                    th["arm_order"] = arm_order
+                    th["note"] = thermal_session_note(
+                        sequence,
+                        {"waited_s": th.get("cooldown_s"),
+                         "converged": th.get("cooldown_converged")},
+                        thermal_mode)
+            measured = results.get("primary")
+            fp16_measured = results.get("fp16")
         except Exception as e:  # NVML/driver/arch/OOM issue -> fall back, don't crash
             measure_error = str(e)
             hint = _quantization_backend_hint(p["precision"])
@@ -1530,7 +1706,6 @@ def run(args):
         specs = [("primary", p["precision"], measured, "power_trace.csv")]
         if fp16_measured and fp16_measured.get("power_trace"):
             specs.append(("fp16_baseline", "FP16", fp16_measured, "power_trace_fp16.csv"))
-        trace_files = []
         trace_files = []
         for role, precision, m, fname in specs:
             td = m["power_trace"]
@@ -1692,6 +1867,13 @@ def share_url(site, report):
         "e": round(float(d_e), 2),
         "b": res.get("basis") or "unavailable",
         "g": sut.get("gpu") or "",
+        # Fit-stack identity (protocol-adjacent): the published curves were fit
+        # on specific bitsandbytes/torch releases, so the site can tell a
+        # same-stack point from a cross-stack one instead of scoring both alike.
+        "bnb": ((report.get("software") or {}).get("packages") or {})
+               .get("bitsandbytes") or "",
+        "torch": ((report.get("software") or {}).get("packages") or {})
+                 .get("torch") or "",
     }
     blob = base64.urlsafe_b64encode(
         json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
@@ -1717,10 +1899,23 @@ def _add_run_args(parser):
     parser.add_argument("--context_length", type=int, default=None)
     parser.add_argument("--thermal_mode", default=None, choices=[None, "cold", "steady"],
                         help="label for the thermal state YOU established before the run "
-                             "(the container neither cools the card nor detects a plateau, "
-                             "and always records steady_state_reached: false): 'cold' "
-                             "(default) = started from an idle card; 'steady' = you "
-                             "verified a temperature plateau externally")
+                             "(the container cools to idle before every arm but does not "
+                             "detect a plateau, and always records steady_state_reached: "
+                             "false): 'cold' (default) = started from an idle card; "
+                             "'steady' = you verified a temperature plateau externally")
+    parser.add_argument("--arm_order", default=None, choices=[None, "randomized", "fixed"],
+                        help="arm order (protocol 4.6.2): 'randomized' (default) draws "
+                             "the order from a recorded seed; 'fixed' runs the target "
+                             "precision first, then FP16, and is a deviation the report "
+                             "must disclose in its notes")
+    parser.add_argument("--arm_seed", type=int, default=None,
+                        help="seed for the randomized arm order (default: fresh random "
+                             "seed per session, recorded in the report)")
+    parser.add_argument("--cooldown_max_s", type=int, default=None,
+                        help="maximum enforced cooldown before each arm (default %d "
+                             "seconds); the actual wait and whether the card returned "
+                             "to its idle reference are recorded per arm"
+                             % DEFAULT_COOLDOWN_MAX_S)
     parser.add_argument("--no_quality_probe", action="store_true",
                         help="skip the perplexity probe (it runs after the power "
                              "sampler stops and costs the energy figure nothing, "

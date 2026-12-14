@@ -11,6 +11,25 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
 
 ## Unreleased (after schema-1.3-r8)
 
+- **Protocol 4.6.2 is now behaviour, not a footnote: randomized arm order +
+  enforced cooldown.** The container used to run a fixed order (target, then
+  FP16) with `cooldown_s: 0`, so the *reference implementation* of the
+  protocol graded rung-2 while its own default report broke a MUST it
+  defines. `run` now draws the arm order from a recorded seed (`--arm_seed`
+  replays a session; both orders occur), samples the card's idle reference
+  before the first arm, and before **every** arm polls power/temperature
+  back to that reference (margins 6 W / 5 °C, poll 2 s, capped by
+  `--cooldown_max_s`, default 240 s). The thermal block records the outcome
+  per arm: `cooldown_s` is the actual wait, the new optional
+  `cooldown_converged` records whether the card got back to idle (a
+  timed-out wait is `false`, not hidden), and `arm_order` is `randomized`
+  with the seed and sequence in `thermal.note`. `--arm_order fixed` keeps
+  the old order as an explicitly disclosed 4.6.2 deviation. Steady state is
+  still never claimed (`steady_state_reached: false`, 4.6.4). Additive and
+  optional: `schema_version` stays `ecocompute-energy/1.3`, and the
+  unavailable path records `cooldown_converged: null`. `--share` overlay
+  payloads now also carry `bnb` and `torch`, so the site can tell a
+  same-stack point from a cross-stack one instead of scoring both alike.
 - **The inert Ampere Nstar is gone; the drift check now compares answers.**
   The r8 fix had synced `entrypoint.REFERENCE` and
   `tests/data/curves.snapshot.json` to the published `Nstar = 200.0` on a

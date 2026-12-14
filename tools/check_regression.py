@@ -12,6 +12,12 @@ are any, and against the fitted curve only when there are none: the fit is a
 smooth curve through several sizes and can sit well off any single size, so
 gating on it would fail a perfectly healthy build.
 
+It only grades the magnitude when the report's bitsandbytes version matches
+the stack the curve was fit on. Quantization kernels move between releases, so
+a point from another stack is compared for DIRECTION only (sign of the
+quantization effect): its distance from the curve is not attributable to the
+GPU. A curve with no recorded fit stack is treated the same way.
+
 It deliberately refuses to grade anything that is not a real local
 measurement -- an interpolated report is *derived from* the curve, so
 comparing it with the curve is circular and would always pass.
@@ -21,9 +27,10 @@ Usage:
     python tools/check_regression.py report.json --k 2 --curves ./curves.json
 
 Exit codes:
-    0  within the band
-    1  outside the band (investigate before publishing anything)
-    2  cannot be graded (not a measurement, no curve for this arch/precision, ...)
+    0  within the band (same-stack magnitude check)
+    1  outside the band, or the direction of the effect flips (cross-stack)
+    2  cannot grade (not a measurement, no curve for this arch/precision,
+       cross-stack or unknown-stack magnitude)
 """
 import argparse
 import json
@@ -95,10 +102,32 @@ def main(argv=None):
     band = a.k * rstd
     same_n = [x for x in curve.get("anchors", []) if abs(x["N"] - n_params) < 1e-9]
 
+    run_stack = (rep.get("software", {}).get("packages", {}) or {}).get("bitsandbytes")
+    curve_stack = curve.get("stack") or "unknown"
+    same_stack = bool(run_stack) and curve_stack != "unknown" and run_stack == curve_stack
+
     print("%s %s %.1fB  (%s)" % (arch, prec, n_params,
                                  rep.get("system_under_test", {}).get("gpu", "?")))
     print("  measured   dE = %+.1f %%" % de)
     print("  curve says dE = %+.1f %%   (fit resid_std %.1f)" % (pred, rstd))
+    print("  stack      run bitsandbytes %s vs curve fit stack %s -> %s"
+          % (run_stack or "unknown", curve_stack,
+             "SAME STACK: magnitude graded" if same_stack
+             else "CROSS-STACK: direction only"))
+
+    if not same_stack:
+        if pred == 0:
+            print("  cannot even check direction: the curve's predicted dE is 0")
+            return 2
+        same_dir = (de < 0) == (pred < 0)
+        print("\n  The curve was fit on bitsandbytes %s; this run used %s. Kernel\n"
+              "  changes between releases move dE, so the residual is not attributable\n"
+              "  to the GPU. Direction of the quantization effect: %s.\n"
+              "  Magnitude NOT graded (exit 2)."
+              % (curve_stack, run_stack or "unknown",
+                 "agrees (quantized is %s than FP16)" % ("cheaper" if pred < 0 else "costlier")
+                 if same_dir else "FLIPS (measured %s)" % ("cheaper" if de < 0 else "costlier")))
+        return 1 if not same_dir else 2
 
     # Grade against a measurement of the same model size when there is one. The
     # curve is a smooth fit across sizes and can miss an individual size by more

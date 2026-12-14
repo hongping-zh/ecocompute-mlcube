@@ -937,27 +937,28 @@ chk = _load_checker()
 
 CURVES = {
     "curves": {"ada": {"INT8": {"A": 272.7, "S": 291.9, "Nstar": 2.5938,
-                                "resid_std": 22.44,
+                                "resid_std": 22.44, "stack": "0.45.5",
                                 "anchors": [{"N": 1.1, "dE": 146.11,
                                              "gpu": "RTX 4090", "n": 1}]}}},
     "borrow": {},
 }
 
 
-def _report(basis="measured", source="direct-nvml", de=137.9):
+def _report(basis="measured", source="direct-nvml", de=137.9, bnb="0.45.5"):
     return {
         "system_under_test": {"gpu": "NVIDIA GeForce RTX 4090", "gpu_arch": "ada"},
         "workload": {"params_b": 1.1, "precision": "INT8"},
         "measurement_source": source,
         "results": {"vs_fp16_energy_pct": de, "basis": basis},
+        "software": {"packages": {"bitsandbytes": bnb, "torch": "2.13.0"}},
     }
 
 
-def _run_check(tmp_path, report, k="2"):
+def _run_check(tmp_path, report, k="2", curves=None):
     p = tmp_path / "energy.json"
     c = tmp_path / "curves.json"
     p.write_text(json.dumps(report))
-    c.write_text(json.dumps(CURVES))
+    c.write_text(json.dumps(curves or CURVES))
     return chk.main([str(p), "--curves", str(c), "--k", k])
 
 
@@ -967,6 +968,26 @@ def test_regression_check_passes_inside_the_band(tmp_path):
 
 def test_regression_check_fails_outside_the_band(tmp_path):
     assert _run_check(tmp_path, _report(de=10.0)) == 1
+
+
+def test_regression_check_grades_magnitude_only_on_the_same_stack(tmp_path, capsys):
+    # bnb 0.43.3 is the container's own pin stack, not the ada fit stack
+    # (0.45.5): the magnitude residual is not attributable to the GPU.
+    assert _run_check(tmp_path, _report(bnb="0.43.3")) == 2
+    out = capsys.readouterr().out
+    assert "CROSS-STACK" in out and "direction only" in out
+
+
+def test_regression_check_flags_a_flipped_direction_across_stacks(tmp_path):
+    # The curve says quantized INT8 is costlier (+185.8%); a cross-stack run
+    # that measures it cheaper flips the direction -- that much does travel.
+    assert _run_check(tmp_path, _report(de=-10.0, bnb="0.43.3")) == 1
+
+
+def test_regression_check_treats_an_unknown_fit_stack_as_cross_stack(tmp_path):
+    no_stack = json.loads(json.dumps(CURVES))
+    del no_stack["curves"]["ada"]["INT8"]["stack"]
+    assert _run_check(tmp_path, _report(), curves=no_stack) == 2
 
 
 def test_regression_check_refuses_to_grade_a_derived_report(tmp_path):
@@ -1091,12 +1112,16 @@ def test_build_thermal_block_with_measured_data():
         "mode": "cold",
         "basis": "measured",
         "warmup_runs": 2,
-        "cooldown_s": 0,
+        "cooldown_s": 3.5,
+        "cooldown_converged": True,
         "temperature_start_c": 32,
         "temperature_steady_c": None,
         "temperature_end_c": 45,
         "temperature_peak_c": 48,
         "steady_state_reached": False,
+        # what run() attaches from the session (resolve_arm_order/cooldown)
+        "arm_order": "randomized",
+        "note": "Arm order: randomized (seed 42): NF4 first, then the FP16 baseline.",
     }
     report = ecc.build_report(params, measured=measured, ref=None)
     jsonschema.validate(report, SCHEMA)
@@ -1105,9 +1130,28 @@ def test_build_thermal_block_with_measured_data():
     assert thermal["temperature_start_c"] == 32
     assert thermal["temperature_end_c"] == 45
     assert thermal["temperature_peak_c"] == 48
-    # #29: the session-level facts travel with the measured block - a fixed
-    # arm order (a 4.6.2 deviation) plus the disclosure note that makes it
-    # valid, so the validator's arm-order clause has something to check.
+    # 4.6.2: the session facts (randomized order, enforced cooldown outcome)
+    # travel through the block instead of a hardcoded fixed-order disclosure.
+    assert thermal["arm_order"] == "randomized"
+    assert thermal["cooldown_s"] == 3.5
+    assert thermal["cooldown_converged"] is True
+    assert "seed 42" in thermal["note"]
+
+
+def test_build_thermal_block_without_session_facts_discloses_fixed_order():
+    """A direct build_report() call (no run() session) must not silently claim
+    randomization: it gets the fixed-order deviation, disclosed as such."""
+    params = ecc.load_params(_ns(gpu_arch="ada", params_b=1.1, precision="NF4"))
+    measured = _measured()
+    measured["thermal"] = {
+        "mode": "cold", "basis": "measured", "warmup_runs": 2,
+        "cooldown_s": 0, "temperature_start_c": 32,
+        "temperature_steady_c": None, "temperature_end_c": 45,
+        "temperature_peak_c": 48, "steady_state_reached": False,
+    }
+    report = ecc.build_report(params, measured=measured, ref=None)
+    jsonschema.validate(report, SCHEMA)
+    thermal = report["thermal"]
     assert thermal["arm_order"].startswith("fixed")
     assert "FP16 baseline" in thermal["arm_order"]
     assert thermal["note"].strip()
@@ -1148,16 +1192,24 @@ def test_measured_report_reaches_protocol_conformant(monkeypatch):
     params = ecc.load_params(_ns(gpu_arch="ada", params_b=1.1, precision="NF4"))
     measured = _measured()
     measured["thermal"] = {
-        # exactly what measure_once emits on the measured path (#29)
+        # what run() emits on the measured path: randomized order from a
+        # recorded seed + the enforced-cooldown outcome (4.6.2), plus the
+        # honest steady-state values (4.6.4)
         "mode": "cold",
         "basis": "measured",
         "warmup_runs": 2,
-        "cooldown_s": 0,
+        "cooldown_s": 41.0,
+        "cooldown_converged": True,
         "temperature_start_c": 32,
         "temperature_steady_c": None,
         "temperature_end_c": 45,
         "temperature_peak_c": 48,
         "steady_state_reached": False,
+        "arm_order": "randomized",
+        "note": ("Arm order: randomized (seed 1234): NF4 first, then the FP16 "
+                 "baseline. Protocol 4.6.2: an enforced cooldown to idle ran "
+                 "before this arm (41.0 s, the card returned to its idle "
+                 "reference)."),
     }
     report = ecc.build_report(params, measured=measured, ref=None,
                               fp16_measured=_measured(energy_per_token_mj=30.0))
@@ -1165,7 +1217,8 @@ def test_measured_report_reaches_protocol_conformant(monkeypatch):
     # the three #29 records are present on the CLI-generated report
     assert report["workload"]["decoding"] == "greedy"
     assert report["measurement"]["window"] == "generation"
-    assert report["thermal"]["arm_order"].startswith("fixed")
+    assert report["thermal"]["arm_order"] == "randomized"
+    assert report["thermal"]["cooldown_s"] > 0
     # ... and the full report clears every v1.1-core MUST
     verdict, viol, _ = validate.validate_report(report, SCHEMA, "v1.1-core")
     assert verdict == "protocol-conformant", viol
@@ -1211,6 +1264,149 @@ def test_build_thermal_block_amd_fallback():
     assert thermal["basis"] == "unavailable"
     assert thermal["temperature_start_c"] is None
     assert "AMD" in thermal.get("note", "")
+
+
+# --- protocol 4.6.2: randomized arm order + enforced cooldown ----------------
+
+def test_resolve_arm_order_randomized_is_seeded_and_reproducible():
+    a = ecc.resolve_arm_order("NF4", "randomized", seed=1234)
+    assert a == ecc.resolve_arm_order("NF4", "randomized", seed=1234)
+    assert a[0] == "randomized"
+    assert "seed 1234" in a[1]
+    # across seeds both arms get to go first (the point of randomizing)
+    orders = {ecc.resolve_arm_order("NF4", "randomized", seed=s)[2]
+              for s in range(40)}
+    assert orders == {True, False}
+
+
+def test_resolve_arm_order_fixed_is_a_disclosed_deviation():
+    order, sequence, fp16_first = ecc.resolve_arm_order("NF4", "fixed")
+    assert order.startswith("fixed")
+    assert fp16_first is False
+    assert "deviation" in sequence
+
+
+def test_resolve_arm_order_fp16_is_single_arm():
+    order, sequence, fp16_first = ecc.resolve_arm_order("FP16", "randomized")
+    assert order.startswith("fixed: single arm")
+    assert "single arm" in sequence
+    assert fp16_first is False
+
+
+class _FakeClock:
+    def __init__(self):
+        self.t = 0.0
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+def _fake_nvml_for_cooldown(watts_mw, temps_c):
+    """NVML stub: iterates the sequences, then keeps repeating the last value."""
+    state = {"i": 0, "j": 0}
+
+    def power(handle):
+        i = min(state["i"], len(watts_mw) - 1)
+        state["i"] += 1
+        return watts_mw[i]
+
+    def temp(handle, sensor):
+        j = min(state["j"], len(temps_c) - 1)
+        state["j"] += 1
+        return temps_c[j]
+
+    return types.SimpleNamespace(nvmlDeviceGetPowerUsage=power,
+                                 nvmlDeviceGetTemperature=temp)
+
+
+def test_cooldown_to_idle_records_convergence(monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(ecc.time, "monotonic", clock.monotonic)
+    monkeypatch.setattr(ecc.time, "sleep", clock.sleep)
+    nv = _fake_nvml_for_cooldown([300000, 300000, 20000], [60, 60, 32])
+    out = ecc.cooldown_to_idle(nv, object(), idle_watts=15.0, idle_temp_c=30,
+                               max_wait_s=10, poll_s=1.0)
+    assert out["converged"] is True
+    assert out["waited_s"] == 2.0
+    assert out["idle_watts"] == 15.0
+
+
+def test_cooldown_to_idle_timeout_is_recorded_not_hidden(monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(ecc.time, "monotonic", clock.monotonic)
+    monkeypatch.setattr(ecc.time, "sleep", clock.sleep)
+    nv = _fake_nvml_for_cooldown([300000], [60])
+    out = ecc.cooldown_to_idle(nv, object(), idle_watts=15.0, idle_temp_c=30,
+                               max_wait_s=6, poll_s=2.0)
+    assert out["converged"] is False
+    assert out["waited_s"] == 6.0
+
+
+def test_cooldown_without_idle_reference_is_a_no_wait_deviation():
+    out = ecc.cooldown_to_idle(types.SimpleNamespace(), object(), None, None)
+    assert out["waited_s"] == 0.0
+    assert out["converged"] is False
+
+
+def test_idle_reference_is_min_power_and_median_temp(monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(ecc.time, "monotonic", clock.monotonic)
+    monkeypatch.setattr(ecc.time, "sleep", clock.sleep)
+    nv = _fake_nvml_for_cooldown([40000, 18000, 30000], [33, 31, 35])
+    watts, temp = ecc.measure_idle_reference(nv, object(), seconds=3, poll_s=1.0)
+    assert watts == 18.0
+    assert temp == 33
+
+
+def test_measurement_session_randomizes_order_and_runs_enforced_cooldown(
+        tmp_path, monkeypatch):
+    """run() must actually DO 4.6.2, not just describe it: arms go in the
+    seeded random order, every arm gets the idle reference for the enforced
+    cooldown, and the session facts land in the report."""
+    calls = []
+
+    def fake_measure(model_name, precision, batch_size, tokens, iterations,
+                     warmup, hz, quality=None, trace=False, context_length=2048,
+                     thermal_mode="cold", cooldown_idle=None, cooldown_max_s=240):
+        calls.append({"precision": precision, "cooldown_idle": cooldown_idle,
+                      "cooldown_max_s": cooldown_max_s})
+        return _measured(
+            energy_per_token_mj=(30.0 if precision == "FP16" else 39.1),
+            context_length=context_length,
+            thermal={"mode": thermal_mode, "basis": "measured",
+                     "warmup_runs": warmup, "cooldown_s": 4.0,
+                     "cooldown_converged": True, "temperature_start_c": 32,
+                     "temperature_steady_c": None, "temperature_end_c": 45,
+                     "temperature_peak_c": 48, "steady_state_reached": False})
+
+    monkeypatch.setattr(ecc, "probe_amd_gpu_name", lambda: None)
+    monkeypatch.setattr(ecc, "gpu_available", lambda: True)
+    monkeypatch.setattr(ecc, "resolve_quality", lambda p: None)
+    monkeypatch.setattr(ecc, "session_idle_reference", lambda: (14.0, 31))
+    monkeypatch.setattr(ecc, "measure_once", fake_measure)
+
+    seed = 7
+    ns = _ns(gpu_arch="ada", params_b=1.1, precision="NF4",
+             output_dir=str(tmp_path), dry_run=False, arm_seed=seed,
+             thermal_mode="cold")
+    report = ecc.run(ns)
+
+    _, sequence, fp16_first = ecc.resolve_arm_order("NF4", "randomized", seed=seed)
+    expected = ["FP16", "NF4"] if fp16_first else ["NF4", "FP16"]
+    assert [c["precision"] for c in calls] == expected
+    for c in calls:
+        assert c["cooldown_idle"] == (14.0, 31)
+        assert c["cooldown_max_s"] == ecc.DEFAULT_COOLDOWN_MAX_S
+    thermal = report["thermal"]
+    assert thermal["arm_order"] == "randomized"
+    assert thermal["cooldown_s"] == 4.0
+    assert thermal["cooldown_converged"] is True
+    assert "seed %d" % seed in thermal["note"]
+    assert "enforced cooldown" in thermal["note"]
+    assert report["results"]["basis"] == "measured"
 
 
 def test_read_gpu_temperature_returns_none_on_failure():

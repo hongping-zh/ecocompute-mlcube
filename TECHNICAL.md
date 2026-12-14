@@ -112,6 +112,8 @@ sample_rate_hz: 10
 quality_probe: true
 quality_seq_len: 1024
 power_trace: false
+arm_order: randomized     # protocol 4.6.2; "fixed" = disclosed deviation
+cooldown_max_s: 240       # enforced cooldown to idle before every arm
 ```
 
 ---
@@ -164,11 +166,18 @@ See [examples/energy.measured.illustrative.json](examples/energy.measured.illust
     }
   },
   "thermal": {
+    "mode": "cold",
     "basis": "measured",
-    "start_c": 27,
-    "end_c": 31,
-    "peak_c": 34,
-    "steady_state_reached": true
+    "warmup_runs": 2,
+    "cooldown_s": 38.0,
+    "cooldown_converged": true,
+    "temperature_start_c": 27,
+    "temperature_steady_c": null,
+    "temperature_end_c": 31,
+    "temperature_peak_c": 34,
+    "steady_state_reached": false,
+    "arm_order": "randomized",
+    "note": "Arm order: randomized (seed 1234): FP16 baseline first, then NF4. ..."
   },
   "engine": {
     "name": "transformers",
@@ -196,7 +205,7 @@ Added optional `quality` object (perplexity probe). Additive — 1.0 reports rem
 Added optional `power_trace` object (raw NVML sidecar). Additive — older reports remain valid.
 
 ### Schema 1.3-r5 (2026-10-19)
-Populated `thermal` block: GPU temperature at measurement start/end/peak via NVML. `basis: "measured"` for on-device reads, `basis: "unavailable"` for AMD/dry-run/measurement-failure paths.
+Populated `thermal` block: GPU temperature at measurement start/end/peak via NVML. `basis: "measured"` for on-device reads, `basis: "unavailable"` for AMD/dry-run/measurement-failure paths. Protocol 4.6.2 session facts ride along: the arm order (randomized from a recorded seed by default) and, per arm, the enforced cooldown's actual wait (`cooldown_s`) and whether the card returned to idle (`cooldown_converged`).
 
 ### Schema 1.3-r6 (2026-10-21)
 Added optional `engine` object: inference engine identity (name, version, backend, model_format, artifact hash, tokenizer provenance, sync point). Absent means the transformers reference stack. Cross-engine runs are valid measurements but engine-relative — a separate comparability class, never pooled with the v1.1.0 transformers reference curves.

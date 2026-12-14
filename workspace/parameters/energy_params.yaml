@@ -20,3 +20,7 @@ power_trace: false        # schema 1.3: write raw NVML power-trace sidecars
                           # (power_trace.csv) covering the whole run from before
                           # model load, so the window can be re-cut post hoc;
                           # the reported energy is unchanged either way
+arm_order: "randomized"   # protocol 4.6.2: randomized (recorded seed) by default;
+                          # "fixed" = target first, then FP16, a disclosed deviation
+cooldown_max_s: 240       # enforced cooldown to idle before every arm (max wait);
+                          # the actual wait and convergence are recorded per arm

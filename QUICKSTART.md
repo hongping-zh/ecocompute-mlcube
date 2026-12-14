@@ -202,7 +202,7 @@ ECO_PYTHON=/root/miniconda3/envs/eco310/bin/python \
 
 **bitsandbytes CUDA mismatch:** If torch is from a newer CUDA line, the pinned bitsandbytes looks for a `libbitsandbytes_cudaXXX.so` it doesn't ship. Setup runs a real 4-bit kernel as preflight check, and on failure upgrades bitsandbytes (one small wheel from the index you're already using). If that doesn't work, it falls back to reinstalling torch from the cu121 index (~2.5 GB).
 
-The upgrade leaves the published pins, so the report carries `software.differs_from_reference_pins` and `vs_fp16` is not directly comparable with image runs.
+The upgrade leaves the published pins, so the report carries `software.differs_from_reference_pins` and `vs_fp16` is not directly comparable with image runs. It is also a **third stack**: the published ada curve was fit on bitsandbytes 0.45.5, this image pins 0.43.3, and an upgraded host can land on anything ≥0.45. The overlay page and `tools/check_regression.py` therefore compare any non-fit stack for **direction only** (quantized cheaper vs costlier), not magnitude.
 
 **The downgrade can come back silently.** Any later `pip install -r requirements.lock.txt` (or dependency resolution that touches bitsandbytes) re-pins 0.43.3 — and on a torch ≥ 2.13 / CUDA 13 host that version has no matching binary. The container does **not** error out: it falls back to dataset-derived reference values and still writes a schema-valid `energy.json`. This exact sequence happened on 2026-11-07: two arms of a batch ran on fallback before anyone noticed. Two habits close the trap:
 
@@ -303,7 +303,7 @@ After a measured run, the quickstart prints a link like:
 https://quantenergy.tech/?tab=run&overlay=<base64url>
 ```
 
-Opening it restores your marker on the crossover curve entirely in the browser. **Nothing is uploaded and no server stores anything** — the overlay point is encoded in the URL itself.
+Opening it restores your marker on the crossover curve entirely in the browser. **Nothing is uploaded and no server stores anything** — the overlay point is encoded in the URL itself. The link carries your bitsandbytes/torch versions, so the page can tell a same-stack point (compared with the curve's band) from a cross-stack one (direction only, not scored).
 
 ### Regression check
 
@@ -311,10 +311,13 @@ Grade your measurement against the published fit:
 
 ```bash
 python3 tools/check_regression.py ecocompute-out/energy.json
-# Exit codes: 0 = within the band, 1 = outside it, 2 = not gradeable
+# Exit codes: 0 = within the band, 1 = outside it (or the effect's direction
+# flips across stacks), 2 = not gradeable
 ```
 
 The band is `k * resid_std` (default `k=2`), i.e. the fit's own residual dispersion; it is **not** a confidence interval.
+
+The magnitude is only graded when your run's bitsandbytes version matches the stack the curve was fit on (published per curve in `curves.json`). Quantization kernels move between releases, so a point from another stack — including this image's own pins when they differ from the fit stack — is compared for **direction only**: "quantized is cheaper than FP16" (or not) travels, the distance from the curve does not, and the check exits 2 instead of scoring it.
 
 **Deliberate limits:**
 - Refuses to grade a report whose `basis` is not `measured` (checking an interpolated report against the curve is circular)

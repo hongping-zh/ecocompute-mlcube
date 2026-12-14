@@ -51,13 +51,14 @@
     },
     "thermal": {
       "type": "object",
-      "description": "(schema 1.3) Thermal state of the card during the run. Protocol v1.1 §4.6.1: the report MUST record this block. Honest failure states are valid: steady_state_reached=false or basis='unavailable' must be reported as such, never fabricated. The container emits this block on every path (measured or unavailable); on the measured path it also records the fixed arm order and the disclosure note (issue #29).",
+      "description": "(schema 1.3) Thermal state of the card during the run. Protocol v1.1 §4.6.1: the report MUST record this block. Honest failure states are valid: steady_state_reached=false or basis='unavailable' must be reported as such, never fabricated. The container emits this block on every path (measured or unavailable); on the measured path it also records the arm order (randomized by default, per 4.6.2) and the disclosure note.",
       "required": ["mode", "basis"],
       "properties": {
         "mode": {"type": "string", "enum": ["cold", "steady"]},
         "basis": {"type": "string", "enum": ["measured", "unavailable"]},
         "warmup_runs": {"type": "integer", "minimum": 0},
-        "cooldown_s": {"type": ["number", "null"], "description": "enforced cooldown between arms, seconds. 0 records the honest fact that no wait was enforced; null on an unavailable path."},
+        "cooldown_s": {"type": ["number", "null"], "description": "enforced cooldown before this arm, seconds (protocol 4.6.2). The container waits until the card returns to its pre-session idle reference, up to a cap; 0 records the honest fact that no wait was enforced; null on an unavailable path."},
+        "cooldown_converged": {"type": ["boolean", "null"], "description": "whether the enforced cooldown actually reached the idle reference before this arm. false = the wait timed out (recorded, not hidden); null when no enforced wait ran or on an unavailable path."},
         "temperature_start_c": {"type": ["number", "null"]},
         "temperature_steady_c": {"type": ["number", "null"]},
         "temperature_end_c": {"type": ["number", "null"]},
