@@ -70,9 +70,19 @@ jobs:
           mkdir -p out
           # --user: the image's default user is unprivileged (uid 1000); write to
           # the bind mount as the runner's own uid, like quickstart.sh does.
+          # Exit-code contract: a GPU-less host that was not asked for the
+          # fallback exits 4 (the report is still written, asserted below);
+          # --dry_run would request the fallback deliberately and exit 0.
+          set +e
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/out:/workspace/outputs" \
             ecocompute/mlcube-energy:cpu energy_estimate \
             --gpu_arch ada --params_b 1.1 --output_dir /workspace/outputs
+          rc=$?
+          set -e
+          if [ "$rc" -ne 4 ]; then
+            echo "::error::expected exit 4 (no-GPU fallback without --dry_run), got $rc"
+            exit 1
+          fi
           python3 - <<'PY'
           import json, sys
           r = json.load(open("out/energy.json"))
@@ -126,7 +136,12 @@ jobs:
           rc=$?
           set -e
           cat mlcube-run.log
-          exit $rc
+          # Exit-code contract: no GPU and no --dry_run => 4; the report is
+          # still written and asserted in the next step.
+          if [ "$rc" -ne 4 ]; then
+            echo "::error::expected mlcube exit 4 (no-GPU fallback without --dry_run), got $rc"
+            exit 1
+          fi
       - name: Assert the mount contract from the info log
         run: |
           # MLCube resolves parameter defaults against <mlcube dir>/workspace,
