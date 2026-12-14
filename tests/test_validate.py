@@ -365,23 +365,37 @@ def _example_report(report_dir):
 def _conformant_l0_report(tmp_path, rows=None, newline="\n"):
     """A minimal conformant r7 report + on-disk sidecar built with real code.
 
-    rows default: 4 samples, trapezoid = (1.0+2.0)/2*1.0 + (2.0+1.5)/2*1.0
-    + (1.5+1.0)/2*1.0 = 1.5 + 1.75 + 1.25 = 4.5 J exactly.
+    rows default: 4 samples at 10 Hz over 0.3 s, trapezoid =
+    (1.0+2.0)/2*0.1 + (2.0+1.5)/2*0.1 + (1.5+1.0)/2*0.1 = 0.45 J exactly.
+    The rest of the headline is made self-consistent (total = per-token x
+    tokens; vs-FP16 follows from the two per-token figures) so each L0 test
+    isolates the edge it means to test.
     """
     if rows is None:
-        rows = [(0.0, 1.0), (1.0, 2.0), (2.0, 1.5), (3.0, 1.0)]
+        rows = [(0.0, 1.0), (0.1, 2.0), (0.2, 1.5), (0.3, 1.0)]
     _, raw = _write_sidecar(tmp_path, rows, newline)
+    total = 0.0
+    for (t1, w1), (t2, w2) in zip(rows, rows[1:]):
+        total += (w1 + w2) / 2.0 * (t2 - t1)
+    total = round(total, 6)
+    e_mj = round(total * 1000.0 / 2560, 3)
+    f_mj = round(e_mj * 0.9, 3)
+    vs = round((e_mj / f_mj - 1.0) * 100.0, 1) if f_mj else 0.0
     r = _l0_report({
         "file": "power_trace_measure.csv",
         "samples": len(rows),
         "sha256": hashlib.sha256(raw).hexdigest(),
         "bytes": len(raw),
         "sample_window": {"first_sample": 0, "last_sample": len(rows) - 1},
-        "integral": {"rule": "trapezoid-csv-v1", "value": 4.5,
+        "integral": {"rule": "trapezoid-csv-v1", "value": total,
                      "unit": "joules", "note": "n"},
     })
-    # headline must agree with the integral for a measure_window entry
-    r["results"]["total_energy_joules"] = 4.5
+    # headline must agree with the integral for a measure_window entry, and
+    # the headline chain must close on itself
+    r["results"]["total_energy_joules"] = total
+    r["results"]["energy_per_token_mj"] = e_mj
+    r["results"]["fp16_energy_per_token_mj"] = f_mj
+    r["results"]["vs_fp16_energy_pct"] = vs
     return r
 
 
@@ -480,7 +494,7 @@ def test_validator_rederives_the_integral_from_disk(tmp_path):
     r["power_trace"]["files"][0]["integral"]["value"] = 4.6  # falsified
     _, viol, _ = validate.validate_report(
         r, SCHEMA, "v1.1-core", report_dir=tmp_path)
-    assert any("4.7.6" in v and "4.500000" in v for v in viol), viol
+    assert any("4.7.6" in v and "0.450000" in v for v in viol), viol
 
 
 def test_validator_links_the_integral_to_the_headline(tmp_path):
@@ -517,8 +531,9 @@ def _two_arm_l0_report(tmp_path=None, write_files=True):
              8665.838637)):
         raw = None
         if write_files:
-            # two rows: trapezoid = (0 + 2*total)/2 * 1 s == `total` exactly
-            _, raw = _write_sidecar(tmp_path, [(0.0, 0.0), (1.0, total * 2.0)],
+            # two rows at 10 Hz: trapezoid = (0 + 20*total)/2 * 0.1 s == total
+            _, raw = _write_sidecar(tmp_path,
+                                    [(0.0, 0.0), (0.1, total * 20.0)],
                                     name=fname, wfmt="{:.6f}")
         entries.append({
             "role": role, "precision": precision, "file": fname,
@@ -575,7 +590,7 @@ def test_fp16_integral_cannot_borrow_the_primary_total(tmp_path):
     r = _two_arm_l0_report(tmp_path)
     fe = r["power_trace"]["files"][1]
     _, raw = _write_sidecar(tmp_path,
-                            [(0.0, 0.0), (1.0, 7831.968186 * 2.0)],
+                            [(0.0, 0.0), (0.1, 7831.968186 * 20.0)],
                             name=fe["file"], wfmt="{:.6f}")
     fe["sha256"] = hashlib.sha256(raw).hexdigest()
     fe["bytes"] = len(raw)
@@ -607,7 +622,7 @@ def test_fp16_integral_claim_needs_tokens_even_when_primary_links(tmp_path):
     r = _two_arm_l0_report(tmp_path)
     del r["results"]["tokens_generated"]
     fe = r["power_trace"]["files"][1]
-    _, raw = _write_sidecar(tmp_path, [(0.0, 0.0), (1.0, 18000.0)],
+    _, raw = _write_sidecar(tmp_path, [(0.0, 0.0), (0.1, 9000.0 * 20.0)],
                             name=fe["file"], wfmt="{:.6f}")
     fe["sha256"] = hashlib.sha256(raw).hexdigest()
     fe["bytes"] = len(raw)
@@ -658,7 +673,7 @@ def test_vs_fp16_must_follow_from_the_per_token_ratio(tmp_path):
     r["results"]["fp16_energy_per_token_mj"] = 3059.363
     fe = r["power_trace"]["files"][1]
     _, raw = _write_sidecar(tmp_path,
-                            [(0.0, 0.0), (1.0, 7831.968186 * 2.0)],
+                            [(0.0, 0.0), (0.1, 7831.968186 * 20.0)],
                             name=fe["file"], wfmt="{:.6f}")
     fe["sha256"] = hashlib.sha256(raw).hexdigest()
     fe["bytes"] = len(raw)
@@ -734,3 +749,88 @@ def test_usage_errors_exit_64_not_colliding_with_schema_invalid_2():
             capture_output=True, text=True, timeout=60)
         assert r.returncode == 64, (argv, r.returncode, r.stderr)
         assert "usage:" in r.stderr.lower()
+
+
+# --- headline chain + achieved sample rate (2026-12-14) ---------------------
+# Two bypasses reported from outside:
+#  - shrink energy_per_token_mj (re-state vs-FP16 to match) while total and
+#    every sidecar stay intact -> the report was protocol-conformant;
+#  - declare 10 Hz over a 1 Hz sidecar -> the digest/window/integral are all
+#    self-consistent at any rate, so dataset-eligible passed.
+
+def test_total_must_follow_from_per_token_times_tokens(tmp_path):
+    """The exact probe: sidecar intact, vs-FP16 made consistent, per-token
+    energy shrunk 10x. The total no longer matches its own per-token
+    headline, so conformance must fail on the missing chain edge."""
+    r = _conformant_l0_report(tmp_path)
+    r["results"]["energy_per_token_mj"] = round(
+        r["results"]["energy_per_token_mj"] / 10.0, 3)
+    # keep 4.2.1 quiet: vs-FP16 still follows from the two stored figures
+    r["results"]["vs_fp16_energy_pct"] = round(
+        (r["results"]["energy_per_token_mj"]
+         / r["results"]["fp16_energy_per_token_mj"] - 1.0) * 100.0, 1)
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert verdict == "schema-valid", viol
+    joined = "\n".join(viol)
+    assert "§4.7.7]" in joined and "does not round to energy_per_token_mj" in joined, joined
+    # the sidecar, its digest and the vs-FP16 arithmetic are all untouched
+    assert not any("4.7.5" in v or "4.7.6" in v for v in viol), viol
+    assert not any("4.2.1" in v for v in viol), viol
+
+
+def test_measured_report_requires_the_total_for_the_chain():
+    r = load("conformant-v1.1.json")
+    r["results"]["total_energy_joules"] = None
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("§4.7.7]" in v and "total_energy_joules" in v for v in viol), viol
+
+
+def test_measured_report_requires_tokens_for_the_chain():
+    r = load("conformant-v1.1.json")
+    del r["results"]["tokens_generated"]
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("§4.7.7]" in v and "tokens_generated" in v for v in viol), viol
+
+
+def test_sidecar_achieved_rate_must_match_the_declared_rate(tmp_path):
+    """A 1 Hz sidecar behind a declared 10 Hz window: digest, window and
+    integral are all internally consistent, so only the timestamps reveal
+    that the measurement was not sampled at the declared rate."""
+    rows = [(float(i), 1.5) for i in range(7)]  # 6 intervals over 6 s = 1 Hz
+    r = _conformant_l0_report(tmp_path, rows=rows)
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert verdict == "schema-valid", viol
+    joined = "\n".join(viol)
+    assert "§4.1.2]" in joined and "below the 10 Hz minimum" in joined, joined
+    # nothing else is wrong with this report
+    assert not any("4.7.5" in v or "4.7.6" in v or "4.7.7" in v for v in viol), viol
+    # dataset-eligible inherits the core violation
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "dataset-eligible", report_dir=tmp_path)
+    assert verdict == "schema-valid", viol
+    assert any("§4.1.2]" in v for v in viol), viol
+
+
+def test_achieved_rate_below_a_higher_declared_rate_is_flagged(tmp_path):
+    """10 Hz of actual samples behind a declared 20 Hz window: above the
+    10 Hz floor, so only the declared-vs-achieved comparison catches it."""
+    r = _conformant_l0_report(tmp_path)  # 10 Hz timestamps
+    r["measurement"]["sample_rate_hz"] = 20
+    r["power_trace"]["sample_rate_hz"] = 20
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert verdict == "schema-valid", viol
+    assert any("§4.1.2]" in v and "declares 20" in v for v in viol), viol
+
+
+def test_a_tampered_window_of_constant_timestamps_is_flagged(tmp_path):
+    rows = [(1.0, 1.5)] * 5  # span 0: no rate is derivable
+    r = _conformant_l0_report(tmp_path, rows=rows)
+    r["results"]["total_energy_joules"] = 0.0  # 7.7 chain: 0 is not positive
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert any("§4.1.2]" in v and "do not advance" in v for v in viol), viol

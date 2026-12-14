@@ -129,6 +129,64 @@ def test_power_sampler_survives_failing_reads():
     assert sampler.dropped >= 1
 
 
+def test_mid_run_sampler_outage_invalidates_the_run_not_just_zero_samples():
+    """A card that stops answering mid-window must set an error, not return a
+    truncated integral that silently underestimates the run's energy."""
+    fake = types.ModuleType("pynvml")
+    state = {"reads": 0}
+
+    def _reads(_handle):
+        state["reads"] += 1
+        if state["reads"] <= 3:
+            return 300000
+        raise RuntimeError("NVML_ERROR_GPU_IS_LOST")
+
+    fake.nvmlDeviceGetPowerUsage = _reads
+    sys.modules["pynvml"] = fake
+    try:
+        sampler = ecc.PowerSampler(handle=object(), hz=100)  # give_up_after=5
+        sampler.start()
+        time.sleep(0.6)
+        sampler.stop()
+    finally:
+        del sys.modules["pynvml"]
+    assert len(sampler.samples) == 3
+    assert sampler.dropped == 5
+    assert not sampler.is_alive()
+    assert sampler.error is not None
+    assert "mid-measurement" in sampler.error
+    assert "underestimate" in sampler.error
+    assert "after 3 samples" in sampler.error
+    assert "GPU_IS_LOST" in sampler.error
+
+
+def test_tracer_keeps_retrying_through_a_transient_outage():
+    """The whole-run tracer is context, not a headline: give_up_after=0 keeps
+    sampling across a burst of failed reads and records the gap in `dropped`."""
+    fake = types.ModuleType("pynvml")
+    state = {"reads": 0}
+
+    def _reads(_handle):
+        state["reads"] += 1
+        if 2 <= state["reads"] <= 9:
+            raise RuntimeError("NVML_ERROR_TIMEOUT")
+        return 250000
+
+    fake.nvmlDeviceGetPowerUsage = _reads
+    sys.modules["pynvml"] = fake
+    try:
+        sampler = ecc.PowerSampler(handle=object(), hz=100, give_up_after=0)
+        sampler.start()
+        time.sleep(0.5)
+        sampler.stop()
+    finally:
+        del sys.modules["pynvml"]
+    assert sampler.error is None
+    assert sampler.dropped == 8
+    assert len(sampler.samples) >= 10       # sampling resumed after the outage
+    assert sampler.samples[-1][0] > 0.3     # ... and ran to the stop
+
+
 def test_measure_failure_falls_back_without_claiming_measured():
     """If on-device measurement fails, the report uses the dataset path, not 'measured'."""
     params = ecc.load_params(_ns(gpu_arch="blackwell", params_b=3))
@@ -724,7 +782,9 @@ def test_provenance_records_container_identity_or_says_unavailable(tmp_path):
 
 def test_measured_report_states_whether_it_used_the_pins():
     params = ecc.load_params(_ns(gpu_arch="ada", params_b=1.1, precision="NF4"))
-    measured = {"total_energy_joules": 100.0, "tokens_generated": 2560,
+    # 39.1 mJ/token x 2560 tokens = 100.096 J: the headline chain (§4.7.7)
+    # must close even in fixtures.
+    measured = {"total_energy_joules": 100.096, "tokens_generated": 2560,
                 "energy_per_token_mj": 39.1, "avg_power_watts": 300.0,
                 "throughput_tokens_per_s": 100.0, "gpu_name": "NVIDIA GeForce RTX 4090"}
     report = ecc.build_report(params, measured=measured, ref=None)
@@ -844,7 +904,9 @@ def test_vendored_evaluation_text_is_the_one_the_docs_fingerprint():
 
 
 def _measured(ppl=None, **over):
-    m = {"total_energy_joules": 100.0, "tokens_generated": 2560,
+    # total = per-token x tokens (39.1 x 2560 = 100.096 J) so the synthetic
+    # measurement closes the §4.7.7 headline chain.
+    m = {"total_energy_joules": 100.096, "tokens_generated": 2560,
          "energy_per_token_mj": 39.1, "avg_power_watts": 300.0,
          "throughput_tokens_per_s": 100.0, "gpu_name": "NVIDIA GeForce RTX 4090",
          "quality": None}
@@ -1407,6 +1469,125 @@ def test_measurement_session_randomizes_order_and_runs_enforced_cooldown(
     assert "seed %d" % seed in thermal["note"]
     assert "enforced cooldown" in thermal["note"]
     assert report["results"]["basis"] == "measured"
+
+
+def _wire_fake_session(monkeypatch, fake_measure):
+    monkeypatch.setattr(ecc, "probe_amd_gpu_name", lambda: None)
+    monkeypatch.setattr(ecc, "gpu_available", lambda: True)
+    monkeypatch.setattr(ecc, "resolve_quality", lambda p: None)
+    monkeypatch.setattr(ecc, "session_idle_reference", lambda: (14.0, 31))
+    monkeypatch.setattr(ecc, "measure_once", fake_measure)
+
+
+def _arm_thermal():
+    return {"mode": "cold", "basis": "measured", "warmup_runs": 2,
+            "cooldown_s": 4.0, "cooldown_converged": True,
+            "temperature_start_c": 32, "temperature_steady_c": None,
+            "temperature_end_c": 45, "temperature_peak_c": 48,
+            "steady_state_reached": False}
+
+
+def test_a_failed_fp16_arm_keeps_the_measured_primary(tmp_path, monkeypatch):
+    """A 7B FP16 baseline OOMs on 16 GB cards all the time. That must cost the
+    baseline (honestly disclosed), not the successful primary measurement, and
+    it must not be blamed on the quantization backend."""
+    hints = []
+
+    def fake_measure(model_name, precision, batch_size, tokens, iterations,
+                     warmup, hz, **kw):
+        if precision == "FP16":
+            raise RuntimeError("CUDA out of memory: tried to allocate 12.8 GiB")
+        return _measured(context_length=kw.get("context_length"),
+                         thermal=_arm_thermal())
+
+    _wire_fake_session(monkeypatch, fake_measure)
+    monkeypatch.setattr(ecc, "_quantization_backend_hint",
+                        lambda prec: hints.append(prec) or "HINT")
+    ns = _ns(gpu_arch="ada", params_b=7, precision="NF4",
+             output_dir=str(tmp_path), dry_run=False, arm_seed=3,
+             thermal_mode="cold")
+    report = ecc.run(ns)
+
+    res = report["results"]
+    assert res["basis"] == "measured"                 # the primary survived
+    assert report["measurement_source"] == "direct-nvml"
+    assert "vs_fp16_energy_pct" not in res
+    assert "fp16_energy_per_token_mj" not in res
+    assert "out of memory" in res["fp16_baseline_error"]
+    assert report["thermal"]["basis"] == "measured"   # not a fallback report
+    assert hints == []                                # backend hint stays out
+    assert ecc.measurement_exit_code(report) == 3
+
+
+def test_a_failed_primary_arm_is_the_only_one_that_blames_the_backend(
+        tmp_path, monkeypatch):
+    hints = []
+
+    def fake_measure(model_name, precision, batch_size, tokens, iterations,
+                     warmup, hz, **kw):
+        raise RuntimeError("CUDA error: no kernel image is available")
+
+    _wire_fake_session(monkeypatch, fake_measure)
+    monkeypatch.setattr(ecc, "_quantization_backend_hint",
+                        lambda prec: hints.append(prec) or "BACKEND-HINT")
+    ns = _ns(gpu_arch="ada", params_b=7, precision="NF4",
+             output_dir=str(tmp_path), dry_run=False, arm_seed=3,
+             thermal_mode="cold")
+    report = ecc.run(ns)
+
+    res = report["results"]
+    assert res["basis"] != "measured"                 # honest fallback
+    assert "BACKEND-HINT" in res["note"]
+    assert "fp16_baseline_error" not in res
+    assert report["measurement_source"].startswith(
+        "ecocompute-dataset (on-device measurement failed)")
+    assert hints == ["NF4"]                           # primary's precision only
+    assert ecc.measurement_exit_code(report) == 4
+
+
+def test_measure_window_drops_are_not_overwritten_by_the_tracer(
+        tmp_path, monkeypatch):
+    """The generation-window sampler and the whole-run tracer fail
+    independently; each sidecar must carry its own drop count."""
+    samples = [(i / 10.0, 100.0 + i) for i in range(11)]
+
+    def fake_measure(model_name, precision, batch_size, tokens, iterations,
+                     warmup, hz, **kw):
+        return _measured(thermal=_arm_thermal(), power_trace={
+            "samples": samples,
+            "phases": {"load_start_s": 0.0},
+            "dropped_samples": 0,           # tracer: no dropouts
+            "window_samples": samples,
+            "window_dropped_samples": 7,    # window sampler: seven
+        })
+
+    _wire_fake_session(monkeypatch, fake_measure)
+    ns = _ns(gpu_arch="ada", params_b=1.1, precision="NF4",
+             output_dir=str(tmp_path), dry_run=False, power_trace=True,
+             arm_seed=11, thermal_mode="cold")
+    report = ecc.run(ns)
+    jsonschema.validate(report, SCHEMA)
+
+    files = report["power_trace"]["files"]
+    whole = [f for f in files if f["role"] == "primary"
+             and f["stream"] == "whole_run"]
+    window = [f for f in files if f["role"] == "primary"
+              and f["stream"] == "measure_window"]
+    assert len(whole) == 1 and len(window) == 1
+    assert whole[0]["dropped_samples"] == 0
+    assert window[0]["dropped_samples"] == 7
+
+
+def test_measurement_exit_codes_track_the_report_not_the_process():
+    assert ecc.measurement_exit_code({"results": {"basis": "measured"}}) == 0
+    assert ecc.measurement_exit_code(
+        {"results": {"basis": "measured", "fp16_baseline_error": "OOM"}}) == 3
+    assert ecc.measurement_exit_code(
+        {"results": {"basis": "interpolated"}}) == 4
+    assert ecc.measurement_exit_code(
+        {"results": {"basis": "interpolated"}}, dry_run=True) == 0
+    # a dry run never fails just because no card was touched
+    assert ecc.measurement_exit_code({}, dry_run=True) == 0
 
 
 def test_read_gpu_temperature_returns_none_on_failure():

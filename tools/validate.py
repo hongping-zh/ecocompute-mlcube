@@ -156,6 +156,50 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                 "per-token headlines; a claim that contradicts them is not "
                 "a baseline comparison"))
 
+    # --- 4.7.7 headline chain: total = per-token x tokens ---
+    # The L0 sidecar links to total_energy_joules, and total is linked to
+    # nothing downstream: a report could shrink energy_per_token_mj (and
+    # re-state vs-FP16 to match) while every sidecar digest, integral and
+    # total stayed intact, and still pass. The site and the paper quote the
+    # per-token and vs-FP16 headlines, so "re-derivable bit-for-bit" must
+    # hold for them too: the per-token figure times the token count has to
+    # reproduce the stored total. Both are stored rounded (total to 1 mJ,
+    # mJ/token to 0.001 mJ, i.e. up to 0.5 uJ per token over the run).
+    base_total = res.get("total_energy_joules")
+    if basis == "measured":
+        total_ok = isinstance(base_total, (int, float)) \
+            and not isinstance(base_total, bool) and base_total > 0
+        n_tok = res.get("tokens_generated")
+        n_ok = isinstance(n_tok, (int, float)) and not isinstance(n_tok, bool) \
+            and float(n_tok).is_integer() and n_tok > 0
+        if not total_ok:
+            v.append(Violation(
+                "7.7", "basis: measured without a positive "
+                f"results.total_energy_joules (found {base_total!r})",
+                "the total is the link the measure-window integral checks "
+                "against; a measured report that omits it severs the L0 "
+                "chain at its first edge"))
+        elif not n_ok:
+            v.append(Violation(
+                "7.7", "basis: measured without a positive integer "
+                f"results.tokens_generated (found {n_tok!r})",
+                "without the token count the per-token headline cannot be "
+                "aggregated back to the total - an unverifiable claim is "
+                "not a passing one"))
+        elif isinstance(e_mj, (int, float)) and not isinstance(e_mj, bool):
+            implied_total = e_mj * float(n_tok) / 1000.0
+            tol_total = 5e-4 + 5e-7 * float(n_tok)
+            if abs(base_total - implied_total) > tol_total:
+                v.append(Violation(
+                    "7.7", f"results.total_energy_joules {base_total!r} does "
+                    f"not round to energy_per_token_mj {e_mj!r} x "
+                    f"tokens_generated {n_tok!r} = {implied_total:.6f} J",
+                    "the headline chain must close: total = per-token x "
+                    "tokens (mJ-per-token storage floor allowed). The sidecar "
+                    "integral and the vs-FP16 ratio both hang off these two "
+                    "numbers; when they disagree, at least one of them is "
+                    "not the measurement"))
+
     # --- 4.3 Workload ---
     if w.get("batch_size") != 1:
         v.append(Violation(
@@ -457,6 +501,58 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                                 f"the sidecar ({len(rows)} data rows on disk)",
                                 "indices are 0-based data rows, both ends "
                                 "inclusive, and must land inside the file"))
+
+                    # 4.1.2 ACHIEVED rate: the declared sample_rate_hz must
+                    # be what the timestamps show, not what was requested.
+                    # Without this edge a 1 Hz sidecar behind a declared
+                    # 10 Hz window would certify as a 10 Hz measurement -
+                    # the digest, window and integral are all self-
+                    # consistent at any rate.
+                    if stream == "measure_window" and isinstance(sw, dict):
+                        fs3, ls3 = sw.get("first_sample"), sw.get("last_sample")
+                        if isinstance(fs3, int) and isinstance(ls3, int) \
+                                and 0 <= fs3 < ls3 < len(rows):
+                            wrows = rows[fs3:ls3 + 1]
+                            span = wrows[-1][0] - wrows[0][0]
+                            if span <= 0:
+                                v.append(Violation(
+                                    "1.2", f"{tag}: the measure-window "
+                                    "timestamps do not advance; no achieved "
+                                    "sample rate can be derived",
+                                    "t_s must increase across the window the "
+                                    "integral is taken over"))
+                            else:
+                                achieved = (len(wrows) - 1) / span
+                                declared = [
+                                    x for x in (pt.get("sample_rate_hz"),
+                                                m.get("sample_rate_hz"))
+                                    if isinstance(x, (int, float))
+                                    and not isinstance(x, bool) and x > 0]
+                                # 10 Hz floor with 5% engineering tolerance:
+                                # sleep-drift on a healthy 10 Hz sampler
+                                # reads 9.8-10.0, never 9.5 or below.
+                                if achieved < 10.0 * 0.95:
+                                    v.append(Violation(
+                                        "1.2", f"{tag}: the sidecar "
+                                        f"timestamps imply {achieved:.2f} Hz "
+                                        f"achieved ({len(wrows) - 1} "
+                                        f"intervals over {span:.3f} s), below "
+                                        "the 10 Hz minimum",
+                                        "sample_rate_hz must record the "
+                                        "ACHIEVED rate; a trace sampled slower "
+                                        "than 10 Hz does not meet protocol "
+                                        "4.1.2 however consistently it "
+                                        "integrates"))
+                                elif declared and achieved < max(declared) * 0.8:
+                                    v.append(Violation(
+                                        "1.2", f"{tag}: the sidecar "
+                                        f"timestamps imply {achieved:.2f} Hz "
+                                        f"but the report declares "
+                                        f"{max(declared)!r} Hz",
+                                        "the declared rate must describe the "
+                                        "trace the L0 chain re-derives; the "
+                                        "sample timestamps are the achieved "
+                                        "rate"))
 
             iv = fe.get("integral")
             if iv is not None and rows is not None and sw is not None:

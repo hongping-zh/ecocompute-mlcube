@@ -229,7 +229,15 @@
       "type": "object",
       "properties": {
         "code_commit": {"type": "string", "minLength": 1},
-        "image": {"type": "string", "minLength": 1}
+        "image": {"type": "string", "minLength": 1},
+        "dataset_doi": {
+          "type": "string",
+          "description": "DOI of the main EcoCompute benchmark dataset this report is compared with / pooled into (currently v1.2.0, 10.5281/zenodo.24709376)."
+        },
+        "reference_values_doi": {
+          "type": "string",
+          "description": "DOI of the archived rows the no-GPU reference curves are built from (v1.1.0 seed rows, 10.5281/zenodo.19647290) — named separately so a fallback report never implies it is a fresh measurement."
+        }
       }
     },
     "trademark_notice": {"type": "string"}

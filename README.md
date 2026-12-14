@@ -61,6 +61,8 @@ bash quickstart.sh
 - A link to overlay your point on the published crossover curve at [quantenergy.tech](https://quantenergy.tech/?tab=run)
 - Supply-chain guarantees: checksummed script, non-root container; SBOM release asset (r3, r6 and r7 ship one; r4/r5 did not — regenerate per release, see CONTRIBUTING)
 
+**Exit codes — a measurement is distinguishable from a fallback:** `0` measured (or `--dry_run`), `3` measured but an arm failed (e.g. the FP16 baseline did not fit — the report stands and discloses it as `results.fp16_baseline_error`), `4` no on-device measurement (the report is built from published reference values; pass `--dry_run` to request that deliberately), `5` the written report failed schema validation.
+
 **Time:** ~57 minutes first run (downloads), ~2 minutes repeat runs (all cached).
 
 **No GPU handy? Two commands work anywhere (CPU only, from a clone of this repo):**

@@ -327,11 +327,14 @@ class PowerSampler(threading.Thread):
     """Samples GPU power via NVML at a fixed rate; integrates energy (trapezoid).
 
     Robust across architectures (Turing/Ampere/Ada/Hopper/Blackwell): a single
-    failed sample never kills the thread, and repeated failures set ``error`` so
-    the caller can decide to discard the run instead of reporting garbage.
+    failed sample never kills the thread. ``give_up_after`` consecutive failures
+    mark the sampler unusable instead of integrating across the outage: a card
+    that stops answering mid-window would otherwise yield a truncated integral
+    that silently underestimates the run's energy. Pass ``give_up_after=0`` for
+    a context-only tracer that keeps retrying through an outage.
     """
 
-    def __init__(self, handle, hz=10):
+    def __init__(self, handle, hz=10, give_up_after=5):
         super().__init__(daemon=True)
         self._pynvml = sys.modules["pynvml"]
         self.handle = handle
@@ -339,6 +342,7 @@ class PowerSampler(threading.Thread):
         self.t0 = time.monotonic()        # trace clock origin: monotonic, so NTP/manual wall-clock steps cannot skew durations
         self.samples = []          # (t_seconds, watts)
         self.dropped = 0           # count of failed reads
+        self.give_up_after = give_up_after
         self.error = None          # set if power telemetry is unusable
         # NB: named _stop_evt, not _stop, to avoid shadowing Thread._stop().
         self._stop_evt = threading.Event()
@@ -361,9 +365,18 @@ class PowerSampler(threading.Thread):
             except Exception as e:  # NVMLError / unsupported field on this card
                 self.dropped += 1
                 consecutive += 1
-                # Bail out early if the card simply cannot report power at all.
-                if consecutive >= 5 and not self.samples:
-                    self.error = f"NVML power telemetry unavailable: {e}"
+                if self.give_up_after and consecutive >= self.give_up_after:
+                    if self.samples:
+                        self.error = (
+                            "NVML power telemetry failed mid-measurement: "
+                            "%d consecutive reads failed after %d samples "
+                            "(%d dropped in total). Integrating the truncated "
+                            "sample stream would underestimate the window's "
+                            "energy, so this run is not a measurement. "
+                            "Last NVML error: %s"
+                            % (consecutive, len(self.samples), self.dropped, e))
+                    else:
+                        self.error = f"NVML power telemetry unavailable: {e}"
                     break
             time.sleep(self.period)
 
@@ -887,7 +900,10 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
     # window can be re-cut post hoc (generation-only vs whole-process) from the
     # sidecar CSV. The reported joules still come from the dedicated generation
     # window sampler below, so enabling this changes no reported number.
-    tracer = PowerSampler(handle, hz=hz) if trace else None
+    # give_up_after=0: the tracer is context, not a headline — it keeps
+    # retrying through an outage so a transient NVML hiccup does not truncate
+    # the whole-run sidecar after the window has already passed.
+    tracer = PowerSampler(handle, hz=hz, give_up_after=0) if trace else None
     phases = {}
     result = None
     try:
@@ -940,6 +956,10 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
             for _ in range(iterations):
                 out = model.generate(**enc, **gen)
                 total_new += (out.shape[1] - enc["input_ids"].shape[1]) * batch_size
+                if sampler.error:
+                    # Telemetry died mid-window; stop burning GPU time on a run
+                    # that can no longer produce a valid integral.
+                    break
         torch.cuda.synchronize()
         wall = time.monotonic() - t0
         sampler.stop()
@@ -1019,6 +1039,9 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
             # The dedicated generation-window sampler's own samples: this is
             # the stream total_energy_joules is computed from, so its sidecar
             # CSV (not the whole-run trace) is the L0 verification target.
+            # Its drop count travels separately: the two samplers fail
+            # independently, and one count must not overwrite the other.
+            "window_dropped_samples": sampler.dropped,
             "window_samples": sampler.samples,
         }
     return result
@@ -1272,7 +1295,7 @@ def _build_thermal_block(p, measured, amd_gpu):
 
 
 def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
-                 amd_gpu=None):
+                 amd_gpu=None, fp16_error=None):
     arch = norm_arch(p["gpu_arch"])
     scenario = "SingleStream" if int(p["batch_size"]) == 1 else "Offline"
     report = {
@@ -1332,7 +1355,11 @@ def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
         "software": collect_software(compare_pins=bool(measured)),
         "provenance": {
             "tool": "https://quantenergy.tech",
-            "dataset_doi": "10.5281/zenodo.19647290",
+            # The main dataset a report is compared with / pooled into.
+            "dataset_doi": "10.5281/zenodo.24709376",
+            # The archived rows the no-GPU reference curves are built from
+            # (v1.1.0 seed rows; they are also part of the v1.2.0 record).
+            "reference_values_doi": "10.5281/zenodo.19647290",
             "rtx4090_deep_dive_doi": "10.5281/zenodo.22037483",
             "rtx5090_deep_dive_doi": "10.5281/zenodo.22855133",
             "paper_ssrn": "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=6854700",
@@ -1388,6 +1415,12 @@ def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
                 "throughput_tokens_per_s")
             report["results"]["vs_fp16_energy_pct"] = round(
                 (measured["energy_per_token_mj"] - base) / base * 100.0, 1)
+        if fp16_error and not fp16_measured:
+            # The baseline arm failed after the primary arm succeeded: the
+            # measurement stands, the missing comparison is disclosed here
+            # (and the validator grades the report as missing its baseline,
+            # never as conformant).
+            report["results"]["fp16_baseline_error"] = fp16_error
         quality = build_quality(p, measured, fp16_measured)
         if quality:
             report["quality"] = quality
@@ -1628,6 +1661,7 @@ def run(args):
                             int(p["batch_size"]))
     measured = fp16_measured = ref = None
     measure_error = None
+    arm_errors = {}
     thermal_mode = getattr(args, "thermal_mode", None) or p.get("thermal_mode", "cold")
     if gpu_available() and not args.dry_run and not amd_gpu:
         # Protocol 4.6.2: a randomized (recorded-seed) arm order and an enforced
@@ -1654,9 +1688,14 @@ def run(args):
             arms.append(("fp16", "FP16"))
         if fp16_first:
             arms.reverse()
-        try:
-            results = {}
-            for role, precision in arms:
+        # Each arm is independent: a failed FP16 baseline (an OOM is common on
+        # 16 GB cards at 7B) must not throw away a successful primary
+        # measurement, and a failed primary must not be mislabelled by a
+        # baseline-side error. Only the primary arm's failure is a
+        # quantization-backend question.
+        results = {}
+        for role, precision in arms:
+            try:
                 results[role] = measure_once(
                     p["model_name"], precision, int(p["batch_size"]),
                     int(p["tokens"]), int(p["iterations"]), int(p["warmup"]),
@@ -1664,24 +1703,32 @@ def run(args):
                     context_length=int(p.get("context_length", 2048)),
                     thermal_mode=thermal_mode, cooldown_idle=cooldown_idle,
                     cooldown_max_s=cooldown_max_s)
-                th = results[role].get("thermal")
-                if th:
-                    # Session facts ride with every arm's block; the report uses
-                    # the primary arm's copy.
-                    th["arm_order"] = arm_order
-                    th["note"] = thermal_session_note(
-                        sequence,
-                        {"waited_s": th.get("cooldown_s"),
-                         "converged": th.get("cooldown_converged")},
-                        thermal_mode)
-            measured = results.get("primary")
-            fp16_measured = results.get("fp16")
-        except Exception as e:  # NVML/driver/arch/OOM issue -> fall back, don't crash
-            measure_error = str(e)
+            except Exception as e:  # NVML/driver/arch/OOM issue -> per-arm fallback
+                arm_errors[role] = str(e)
+                if role == "fp16":
+                    print(f"[ecocompute-mlcube] FP16 baseline arm failed ({e}). "
+                          "The primary measurement stands; the report will carry "
+                          "no vs-FP16 baseline (on 16 GB cards, 7B FP16 weights "
+                          "not fitting is a common cause).", file=sys.stderr)
+                continue
+            th = results[role].get("thermal")
+            if th:
+                # Session facts ride with every arm's block; the report uses
+                # the primary arm's copy.
+                th["arm_order"] = arm_order
+                th["note"] = thermal_session_note(
+                    sequence,
+                    {"waited_s": th.get("cooldown_s"),
+                     "converged": th.get("cooldown_converged")},
+                    thermal_mode)
+        measured = results.get("primary")
+        fp16_measured = results.get("fp16")
+        if measured is None:
+            measure_error = arm_errors.get(
+                "primary", "the measurement produced no result")
             hint = _quantization_backend_hint(p["precision"])
             if hint:
                 measure_error += " — " + hint
-            measured = fp16_measured = None
             print(f"[ecocompute-mlcube] on-device measurement failed ({measure_error}); "
                   "falling back to published-dataset reference", file=sys.stderr)
 
@@ -1695,7 +1742,8 @@ def run(args):
                    "vs_fp16_energy_pct": None, "basis": "unavailable"}
 
     report = build_report(p, measured, ref, fp16_measured,
-                          measure_error=measure_error, amd_gpu=amd_gpu)
+                          measure_error=measure_error, amd_gpu=amd_gpu,
+                          fp16_error=(arm_errors.get("fp16") if measured else None))
     link = share_url(getattr(args, "site", DEFAULT_SITE), report) if getattr(args, "share", False) else None
     if link:
         report["share_url"] = link
@@ -1738,7 +1786,10 @@ def run(args):
                 "file": fname_window,
                 "stream": "measure_window",
                 "samples": len(td["window_samples"]),
-                "dropped_samples": td["dropped_samples"],
+                # This stream's own drop count, not the tracer's: the two
+                # samplers fail independently, and a window dropout must stay
+                # visible in the file that carries the L0 claim.
+                "dropped_samples": td.get("window_dropped_samples", 0),
             }
             descriptor.update(verify_sidecar_block(window_csv, full_window=True))
             trace_files.append(descriptor)
@@ -1946,8 +1997,34 @@ def _add_run_args(parser):
                         help="website base used to build --share overlay links")
 
 
+MEASURE_EXIT_EPILOG = (
+    "exit codes: 0 = measured report, every requested arm succeeded (or --dry_run); "
+    "3 = measured, but a requested arm failed (e.g. the FP16 baseline did not fit) — "
+    "the report is real and discloses the gap; 4 = no on-device measurement (report "
+    "written from published reference values; pass --dry_run to request that "
+    "deliberately); 5 = the written report failed schema validation")
+
+
+def measurement_exit_code(report, dry_run=False):
+    """Script-facing status of a written report (the report is always written).
+
+    0 complete measurement (or an explicit --dry_run), 3 measured with a
+    failed/degraded arm, 4 no on-device measurement. Schema-invalid reports are
+    a container bug and exit 5 in main(); they are not distinguishable here.
+    """
+    if dry_run:
+        return 0
+    res = report.get("results") or {}
+    if res.get("basis") != "measured":
+        return 4
+    if res.get("fp16_baseline_error"):
+        return 3
+    return 0
+
+
 def main():
-    ap = argparse.ArgumentParser(description="EcoCompute energy-methodology MLCube")
+    ap = argparse.ArgumentParser(description="EcoCompute energy-methodology MLCube",
+                                 epilog=MEASURE_EXIT_EPILOG)
     sub = ap.add_subparsers(dest="task", required=True)
     # MLCube task name is `energy_estimate`; `run` kept as an alias.
     for name, help_ in (("energy_estimate", "measure one config and write energy.json"),
@@ -1968,7 +2045,13 @@ def main():
                     help="machine-readable output for CI")
     args = ap.parse_args()
     if args.task in ("energy_estimate", "run"):
-        run(args)
+        report = run(args)
+        ok, _validator, _detail = validate_report(report)
+        if ok is False:
+            # A report that does not validate is a container defect, not a
+            # measurement status: make it impossible for scripts to miss.
+            sys.exit(5)
+        sys.exit(measurement_exit_code(report, getattr(args, "dry_run", False)))
     elif args.task == "validate":
         # Thin wrapper around tools/validate.py; no GPU, no side effects.
         sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))

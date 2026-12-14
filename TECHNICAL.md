@@ -346,7 +346,7 @@ With the sidecar, any reader can re-integrate the trace over a different window 
 
 ## No-GPU behaviour
 
-If no NVIDIA GPU / NVML is present (or `--dry_run` is set), the container does **not** fabricate a measurement. It emits values derived from the **published EcoCompute dataset** (Zenodo DOI `10.5281/zenodo.19647290`), flagged `measurement_source: "ecocompute-dataset (no local GPU)"` and with an explicit note.
+If no NVIDIA GPU / NVML is present (or `--dry_run` is set), the container does **not** fabricate a measurement. It emits values derived from the **published EcoCompute dataset** (main dataset v1.2.0, Zenodo DOI `10.5281/zenodo.24709376`; the reference-curve seed rows behind the values are archived as v1.1.0, `10.5281/zenodo.19647290`), flagged `measurement_source: "ecocompute-dataset (no local GPU)"` and with an explicit note.
 
 The same honesty guarantee holds if a GPU **is** present but NVML power telemetry is unavailable (some Turing / consumer / vGPU cards, or a driver that returns `NVML_ERROR_NOT_SUPPORTED`): the on-device path is probed first, and on failure the container falls back to the dataset path with `measurement_source: "ecocompute-dataset (on-device measurement failed)"` and `basis != "measured"` — it never labels a fallback as a real measurement, and it does not crash. A single dropped power read never aborts a run (see `results.dropped_samples`).
 

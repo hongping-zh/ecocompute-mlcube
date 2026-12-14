@@ -120,6 +120,8 @@ The quickstart measures **NF4 and its own FP16 baseline** on TinyLlama-1.1B:
 - First run: ~57 minutes (downloads dominate: ~2 GB model + ~3 GB torch/CUDA wheels)
 - Repeat runs: ~2 minutes (all cached)
 
+**Exit codes:** the report is always written; the exit code tells scripts what it is. `0` measured (or `--dry_run`), `3` measured but an arm failed — e.g. the FP16 baseline OOM'd on a 16 GB card; the primary measurement stands and the report discloses the gap as `results.fp16_baseline_error` (no vs-FP16 is claimed), `4` no on-device measurement (published reference values; pass `--dry_run` if that is what you meant), `5` the written report failed schema validation. A mid-run NVML outage (>0.5 s of consecutive failed reads) fails the whole arm rather than reporting a truncated integral as `measured`.
+
 ---
 
 ## Docker vs native mode

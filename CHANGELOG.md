@@ -45,6 +45,48 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   parameter can no longer wedge it. The `schema-1.3-r8` assets still embed
   `200.0`; ΔE is identical (`S = 0`), and the next release carries the null
   form.
+- **A degraded measurement can no longer pass silently as clean.** Three
+  failure modes from the 2026-12 review, closed where they originate.
+  (1) The generation-window sampler only set an error when it had *zero*
+  samples, so a card that stopped answering mid-window produced an integral
+  over the truncated stream — systematically low energy, still labelled
+  `measured`. It now gives up after 5 consecutive failed reads (≈0.5 s at
+  10 Hz) and the arm fails; the whole-run tracer is context, not a headline,
+  so it keeps retrying (`give_up_after: 0`) and its drop count no longer
+  overwrites the window sampler's — `power_trace` carries `dropped_samples`
+  (tracer) and `window_dropped_samples` (window) separately, and each
+  sidecar descriptor reports its own stream's count. (2) The two arms fail
+  independently: an FP16 baseline that OOMs (routine for 7B on 16 GB cards)
+  leaves the successful primary measurement standing, disclosed as
+  `results.fp16_baseline_error`, with no vs-FP16 and no fallback substitution;
+  the quantization-backend hint now runs only when the primary arm fails, so
+  a baseline OOM is no longer misreported as a backend mismatch. (3) The
+  measurement path's exit code is contractual: **0** measured (or
+  `--dry_run`), **3** measured with a failed arm, **4** no on-device
+  measurement (reference fallback — pass `--dry_run` to request the fallback
+  deliberately), **5** the written report failed schema validation. Tests
+  cover the mid-run outage, the tracer's retry, both per-arm failure orders
+  and the drop-count separation.
+- **The validator closes the headline chain and checks the achieved sample
+  rate.** `total_energy_joules` was re-derivable from the measure-window
+  sidecar, but nothing tied the *quoted* numbers — `energy_per_token_mj` and
+  `vs_fp16_energy_pct` — to it: a probe that divided per-token energy by 10
+  and recomputed vs-FP16 left the sidecar intact and still graded
+  `protocol-conformant`. New §4.7.7 edge: for `basis: measured`, the report
+  must carry a positive total and an integer token count, and the total must
+  round to `energy_per_token_mj × tokens_generated` within the storage floor
+  (5e-4 J + 5e-7 J/token). §4.1.2 now derives the achieved rate from the
+  digest-verified measure-window timestamps: below 10 Hz (5 % grace) is a
+  violation, and a declared rate more than 20 % above what the timestamps
+  show is flagged — a 1 Hz sidecar can no longer ride a declared 10 Hz to
+  `dataset-eligible`. Six new regression tests pin the probes.
+- **One dataset answer: v1.2.0 (`10.5281/zenodo.24709376`).** Every
+  current-facing surface now names the same dataset: `provenance.dataset_doi`
+  moves to the v1.2.0 version DOI, and the seed rows behind the no-GPU
+  reference curves are named separately as `provenance.reference_values_doi`
+  (v1.1.0, `10.5281/zenodo.19647290`); `.zenodo.json`, `TECHNICAL.md` and the
+  shipped examples follow. Historical reports and fixtures keep the DOI they
+  were measured under.
 
 ## schema-1.3-r8 (2026-12-14)
 
