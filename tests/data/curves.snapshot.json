@@ -1,6 +1,6 @@
 {
   "_source": "https://quantenergy.tech/curves.json",
-  "_captured_at": "2026-12-13",
+  "_captured_at": "2026-12-14",
   "_note": "Trimmed copy of the published curves: the parameters entrypoint.REFERENCE mirrors, plus the FP16 anchors. Refresh it together with any container reference change; .github/workflows/curves-drift.yml checks the live file weekly.",
   "curves": {
     "ada": {
@@ -33,7 +33,7 @@
       "NF4": {
         "A": -1.0293,
         "S": 0.0,
-        "Nstar": 89.9821,
+        "Nstar": 200.0,
         "n_min": 7.0,
         "n_max": 14.0,
         "crossover_b": null

@@ -11,6 +11,14 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
 
 ## Unreleased
 
+- **Drift mirror resynced with the published curve.** `entrypoint.REFERENCE` and
+  `tests/data/curves.snapshot.json` still carried `ampere / NF4 / Nstar = 89.9821`
+  from before the 2026-12-13 constrained refit (published: `200.0`, with `S = 0`),
+  so `ECOMPUTE_LIVE_CURVES=1 pytest tests/test_reference_sync.py` — and the weekly
+  curves-drift workflow — would fail. Both now mirror the published file; ΔE is
+  unaffected (`S = 0` makes `Nstar` inert on this curve). Note: the `schema-1.3-r7`
+  release assets still embed the old value; carrying this onto the release train
+  belongs to the next tag (r8 candidate).
 - **Release pointers unified; CI now enforces it.** `quickstart.sh` said r4,
   `run.sh` r6, `SECURITY.md` and `.zenodo.json` r5, while README, QUICKSTART
   and TECHNICAL said r7 — four "current release" answers in one tree, and the

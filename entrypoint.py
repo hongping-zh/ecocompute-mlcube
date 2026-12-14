@@ -83,7 +83,7 @@ REFERENCE = {
                       "INT8": {"A": 291.8945, "S": 274.5289, "Nstar": 1.4423, "n_min": 0.5, "n_max": 7.0}},
         "blackwell": {"NF4": {"A": 45.8272, "S": 104.4224, "Nstar": 6.0749, "n_min": 1.1, "n_max": 7.0}},
         "turing":    {"NF4": {"A": 7.925, "S": 79.5646, "Nstar": 19.2186, "n_min": 1.1, "n_max": 7.0}},
-        "ampere":    {"NF4": {"A": -1.0293, "S": 0.0, "Nstar": 89.9821, "n_min": 7.0, "n_max": 14.0},
+        "ampere":    {"NF4": {"A": -1.0293, "S": 0.0, "Nstar": 200.0, "n_min": 7.0, "n_max": 14.0},
                       "INT8": {"A": 180.8252, "S": 127.9389, "Nstar": 10.082, "n_min": 7.0, "n_max": 14.0}},
     },
     "gpu_label": {"ada": "RTX 4090/4090D", "blackwell": "RTX 5090", "turing": "T4", "ampere": "A800"},
