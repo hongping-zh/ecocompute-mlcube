@@ -9,6 +9,24 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
+## Unreleased (after schema-1.3-r8)
+
+- **The inert Ampere Nstar is gone; the drift check now compares answers.**
+  The r8 fix had synced `entrypoint.REFERENCE` and
+  `tests/data/curves.snapshot.json` to the published `Nstar = 200.0` on a
+  curve whose `S = 0` makes that parameter inert — a value no consumer could
+  distinguish from a hand-typed one. The published curve now ships
+  `Nstar: null` with `degenerate: true` (ampere / NF4), the container mirror
+  follows, and `reference_estimate()` returns the constant `A` for a
+  null-Nstar curve. `tests/test_reference_sync.py` no longer compares raw
+  parameters: it evaluates predicted ΔE% at five sizes across `n_min..n_max`
+  and requires agreement within **0.1 pp** — what the weekly check was always
+  meant to protect, that the dry-run answer matches the published curve.
+  Re-fits no longer need a manual hand-copy to stay green, and an inert
+  parameter can no longer wedge it. The `schema-1.3-r8` assets still embed
+  `200.0`; ΔE is identical (`S = 0`), and the next release carries the null
+  form.
+
 ## schema-1.3-r8 (2026-12-14)
 
 - **Drift mirror resynced with the published curve.** `entrypoint.REFERENCE` and

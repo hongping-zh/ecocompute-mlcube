@@ -78,12 +78,14 @@ REFERENCE = {
         "ampere":    {"n_min": 7.0, "n_max": 14.0, "anchors": [[7.0, 4402.43], [9.0, 5445.12], [14.0, 7359.98]]},
     },
     # NF4/INT8 delta-vs-FP16 curve params: dE%(N) = A - S * (x/(1+x)), x = N / Nstar
+    # Nstar is null when S=0 (degenerate fit): dE is then the constant A — the
+    # published curves.json drops the inert Nstar instead of pinning a number.
     "delta": {
         "ada":       {"NF4": {"A": 54.2295, "S": 131.0936, "Nstar": 5.2846, "n_min": 0.5, "n_max": 7.0},
                       "INT8": {"A": 291.8945, "S": 274.5289, "Nstar": 1.4423, "n_min": 0.5, "n_max": 7.0}},
         "blackwell": {"NF4": {"A": 45.8272, "S": 104.4224, "Nstar": 6.0749, "n_min": 1.1, "n_max": 7.0}},
         "turing":    {"NF4": {"A": 7.925, "S": 79.5646, "Nstar": 19.2186, "n_min": 1.1, "n_max": 7.0}},
-        "ampere":    {"NF4": {"A": -1.0293, "S": 0.0, "Nstar": 200.0, "n_min": 7.0, "n_max": 14.0},
+        "ampere":    {"NF4": {"A": -1.0293, "S": 0.0, "Nstar": None, "n_min": 7.0, "n_max": 14.0},
                       "INT8": {"A": 180.8252, "S": 127.9389, "Nstar": 10.082, "n_min": 7.0, "n_max": 14.0}},
     },
     "gpu_label": {"ada": "RTX 4090/4090D", "blackwell": "RTX 5090", "turing": "T4", "ampere": "A800"},
@@ -301,8 +303,11 @@ def reference_estimate(params_b, arch, precision):
         dc = REFERENCE["delta"].get(arch, {}).get(precision)
         if not dc:
             return None
-        x = params_b / dc["Nstar"]
-        delta = dc["A"] - dc["S"] * (x / (1.0 + x))
+        if dc.get("Nstar") is None:  # degenerate fit (S=0): constant dE in N
+            delta = dc["A"]
+        else:
+            x = params_b / dc["Nstar"]
+            delta = dc["A"] - dc["S"] * (x / (1.0 + x))
         in_range = in_range and (dc["n_min"] <= params_b <= dc["n_max"])
     quant_mj = fp16_mj * (1.0 + delta / 100.0)
     # No-GPU path: the delta comes from the fitted curve (not a fresh measurement),

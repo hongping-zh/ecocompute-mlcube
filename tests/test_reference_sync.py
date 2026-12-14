@@ -6,6 +6,12 @@ refit could move the published numbers while the container kept answering from
 the old ones.  ``tests/data/curves.snapshot.json`` pins the published values;
 the weekly ``curves-drift`` workflow re-checks the live file
 (``ECOMPUTE_LIVE_CURVES=1``) so a refit that forgets the container is caught.
+
+The comparison is functional: predicted dE% at several sizes across each
+curve's measured range, within 0.1 pp. It used to compare raw parameters, which
+mistook the inert Nstar of a degenerate fit (S=0) for real drift (89.98 vs
+200.0) and was "fixed" by hand-copying the number. What users receive is the
+answer, so the answer is what is pinned here.
 """
 import importlib.util
 import json
@@ -24,7 +30,7 @@ _spec = importlib.util.spec_from_file_location("ecc_entrypoint_sync",
 entrypoint = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(entrypoint)
 
-PARAMS = ("A", "S", "Nstar", "n_min", "n_max")
+DRIFT_TOL_PP = 0.1  # percentage points of predicted dE% across n_min..n_max
 
 
 def _published_curves():
@@ -34,7 +40,22 @@ def _published_curves():
     return SNAPSHOT
 
 
-def test_delta_curves_match_published():
+def _predict(curve, N):
+    """dE%(N) = A - S*(x/(1+x)), x=N/Nstar; Nstar=null means the constant A."""
+    if curve.get("Nstar") is None:
+        assert float(curve["S"]) == 0.0, "Nstar=null but S=%r — not degenerate" % curve["S"]
+        return float(curve["A"])
+    x = N / float(curve["Nstar"])
+    return float(curve["A"]) - float(curve["S"]) * (x / (1.0 + x))
+
+
+def _sample_sizes(n_min, n_max, k=5):
+    if n_min == n_max:
+        return [n_min]
+    return [n_min * (n_max / n_min) ** (i / (k - 1)) for i in range(k)]
+
+
+def test_delta_curves_predict_the_same_answers():
     published = _published_curves()["curves"]
     assert set(published) == set(entrypoint.REFERENCE["delta"]), (
         "architecture set differs: published=%s reference=%s"
@@ -45,10 +66,21 @@ def test_delta_curves_match_published():
             % (arch, sorted(precisions), sorted(entrypoint.REFERENCE["delta"][arch])))
         for precision, curve in precisions.items():
             reference = entrypoint.REFERENCE["delta"][arch][precision]
-            for key in PARAMS:
-                assert reference[key] == pytest.approx(curve[key], abs=1e-6), (
-                    "%s/%s %s: reference=%r published=%r"
-                    % (arch, precision, key, reference[key], curve[key]))
+            assert (reference.get("Nstar") is None) == (curve.get("Nstar") is None), (
+                "%s/%s degenerate shape differs: reference Nstar=%r published Nstar=%r"
+                % (arch, precision, reference.get("Nstar"), curve.get("Nstar")))
+            lo = max(float(reference["n_min"]), float(curve["n_min"]))
+            hi = min(float(reference["n_max"]), float(curve["n_max"]))
+            assert lo < hi or lo == hi, (
+                "%s/%s measured ranges do not overlap: reference [%s, %s] vs published [%s, %s]"
+                % (arch, precision, reference["n_min"], reference["n_max"],
+                   curve["n_min"], curve["n_max"]))
+            for N in _sample_sizes(lo, hi):
+                ref_d, pub_d = _predict(reference, N), _predict(curve, N)
+                assert abs(ref_d - pub_d) <= DRIFT_TOL_PP, (
+                    "%s/%s at %.3fB: reference predicts %+.2f%%, published %+.2f%% "
+                    "(tolerance %.1f pp)"
+                    % (arch, precision, N, ref_d, pub_d, DRIFT_TOL_PP))
 
 
 def _anchor_pair(anchor):
@@ -80,7 +112,14 @@ def test_every_curve_has_a_gpu_label():
 def test_published_crossover_agrees_with_parameters(arch):
     """crossover_b must be the zero of the same A-S curve the container uses."""
     for precision, curve in SNAPSHOT["curves"][arch].items():
-        a, s, nstar = curve["A"], curve["S"], curve["Nstar"]
+        a, s, nstar = curve["A"], curve["S"], curve.get("Nstar")
+        if nstar is None:
+            assert s == 0.0, (
+                "%s/%s has Nstar=null but S=%r — a degenerate curve must be constant"
+                % (arch, precision, s))
+            assert curve["crossover_b"] is None, (
+                "%s/%s is degenerate but publishes a crossover" % (arch, precision))
+            continue
         expected = nstar * a / (s - a) if s > a > 0 else None
         published = curve["crossover_b"]
         if published is None:
