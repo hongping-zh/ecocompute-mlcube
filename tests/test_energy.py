@@ -626,15 +626,22 @@ def test_achieved_rate_helper_reads_the_sampler_timestamps():
 
 def test_report_declares_the_achieved_not_requested_rate():
     """4.1.2: the report MUST record the achieved rate. Two arms at 13.4 /
-    13.2 Hz declare 13 (the lower arm) — never the requested 10 — so no arm's
-    sidecar sits below the declared number."""
+    13.2 Hz declare 13.2 (the lower arm) — never the requested 10 — and the
+    value is not rounded to an integer: 9.6 stays 9.6, so a sub-floor run
+    cannot launder itself up to 10 (schema 1.3-r10)."""
     params = ecc.load_params(_ns(gpu_arch="ada", params_b=3, precision="NF4"))
     report = ecc.build_report(
         params, measured=_measured(sample_rate_achieved_hz=13.4), ref=None,
         fp16_measured=_measured(energy_per_token_mj=30.0,
                                 sample_rate_achieved_hz=13.2))
     jsonschema.validate(report, SCHEMA)
-    assert report["measurement"]["sample_rate_hz"] == 13
+    assert report["measurement"]["sample_rate_hz"] == 13.2
+    slow = ecc.build_report(
+        params, measured=_measured(sample_rate_achieved_hz=9.6), ref=None,
+        fp16_measured=_measured(energy_per_token_mj=30.0,
+                                sample_rate_achieved_hz=9.8))
+    jsonschema.validate(slow, SCHEMA)  # fractional: schema-valid, nonconformant
+    assert slow["measurement"]["sample_rate_hz"] == 9.6
 
 
 def test_power_sampler_exposes_a_trace_clock_for_phase_markers():

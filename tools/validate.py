@@ -186,7 +186,15 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                 "without the token count the per-token headline cannot be "
                 "aggregated back to the total - an unverifiable claim is "
                 "not a passing one"))
-        elif isinstance(e_mj, (int, float)) and not isinstance(e_mj, bool):
+        elif not (isinstance(e_mj, (int, float)) and not isinstance(e_mj, bool)
+                  and e_mj > 0):
+            v.append(Violation(
+                "7.7", f"results.energy_per_token_mj is {e_mj!r} on a "
+                "measured report",
+                "the per-token headline is the number the site and the paper "
+                "quote; a measured report MUST record it as a positive number "
+                "- the chain starts here"))
+        else:
             implied_total = e_mj * float(n_tok) / 1000.0
             tol_total = 5e-4 + 5e-7 * float(n_tok)
             if abs(base_total - implied_total) > tol_total:
@@ -359,7 +367,13 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                 "MUST be randomised or counterbalanced; a fixed order is a "
                 "deviation that MUST be disclosed - record thermal.arm_order"))
         elif ao in ("randomized", "counterbalanced"):
-            pass
+            if th.get("basis") == "measured" and not str(th.get("note") or "").strip():
+                v.append(Violation(
+                    "6.2", "randomized arm order recorded without the session "
+                    "note (seed/sequence)",
+                    "4.6.2's randomization is replayable only when the seed "
+                    "and the order it produced travel with the report - "
+                    "record them in thermal.note"))
         elif isinstance(ao, str) and ao.lower().startswith("fixed"):
             if not str(th.get("note") or "").strip():
                 v.append(Violation(
@@ -371,6 +385,54 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                 "6.2", f"thermal.arm_order is {ao!r}",
                 "allowed: randomized, counterbalanced, or a fixed-order "
                 "disclosure such as 'fixed (deviation disclosed in note)'"))
+        # 4.6.2 enforced cooldown: on the default randomized path the report
+        # MUST record that the wait ran and whether the card actually returned
+        # to idle. (Pre-r9 reports ran a fixed order and predate the
+        # cooldown_converged field; they are graded on the fixed-order
+        # deviation instead.) cooldown_s may be 0 when the card was already
+        # at its idle reference; false convergence is a real failure of the
+        # arm separation, not a hidden footnote.
+        if th.get("basis") == "measured" and ao in ("randomized", "counterbalanced"):
+            cs = th.get("cooldown_s")
+            if cs is None:
+                v.append(Violation(
+                    "6.2", "thermal.cooldown_s not recorded on a measured arm",
+                    "4.6.2: record the enforced cooldown's actual wait"))
+            elif not (isinstance(cs, (int, float)) and not isinstance(cs, bool)
+                      and cs >= 0):
+                v.append(Violation(
+                    "6.2", f"thermal.cooldown_s is {cs!r}",
+                    "seconds waited must be a non-negative number"))
+            cc = th.get("cooldown_converged")
+            if cc is None:
+                v.append(Violation(
+                    "6.2", "thermal.cooldown_converged not recorded on a "
+                    "randomized measured arm",
+                    "4.6.2: whether the card returned to its idle reference "
+                    "MUST be recorded (false is honest, absent is not)"))
+            elif cc is False:
+                v.append(Violation(
+                    "6.2", "thermal.cooldown_converged is false: the enforced "
+                    "cooldown timed out",
+                    "the arm began before the card returned to idle; the "
+                    "4.6.2 separation did not complete - cool the card and "
+                    "re-run (raise --cooldown_max_s if needed)"))
+        # The baseline arm's cooldown is optional (schema 1.3-r10); when
+        # present it is graded like the primary arm's.
+        fcs = res.get("fp16_cooldown_s")
+        if fcs is not None and not (isinstance(fcs, (int, float))
+                                    and not isinstance(fcs, bool) and fcs >= 0):
+            v.append(Violation(
+                "6.2", f"results.fp16_cooldown_s is {fcs!r}",
+                "the baseline arm's wait must be a non-negative number"))
+        fcc = res.get("fp16_cooldown_converged")
+        if fcc is False:
+            v.append(Violation(
+                "6.2", "results.fp16_cooldown_converged is false: the "
+                "baseline arm's enforced cooldown timed out",
+                "the FP16 baseline began before the card returned to idle; "
+                "the 4.6.2 separation did not complete - cool the card and "
+                "re-run (raise --cooldown_max_s if needed)"))
         # honest failure states are VALID: steady_state_reached=false and
         # basis=unavailable pass - only fabrication fails.
 

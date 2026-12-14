@@ -334,13 +334,15 @@ class PowerSampler(threading.Thread):
     a context-only tracer that keeps retrying through an outage.
     """
 
-    def __init__(self, handle, hz=10, give_up_after=5):
+    def __init__(self, handle, hz=10, give_up_after=5, temp_reader=None):
         super().__init__(daemon=True)
         self._pynvml = sys.modules["pynvml"]
         self.handle = handle
         self.period = 1.0 / hz
         self.t0 = time.monotonic()        # trace clock origin: monotonic, so NTP/manual wall-clock steps cannot skew durations
         self.samples = []          # (t_seconds, watts)
+        self.temps = []            # (t_seconds, degC); empty when no temp_reader
+        self.temp_reader = temp_reader
         self.dropped = 0           # count of failed reads
         self.give_up_after = give_up_after
         self.error = None          # set if power telemetry is unusable
@@ -367,7 +369,18 @@ class PowerSampler(threading.Thread):
                 # (%.3f), so the in-memory integration and any re-derivation
                 # from the CSV bytes see identical floats (L0 bit-for-bit).
                 # Watts are already milliwatt-quantized (<= 3 decimals).
-                self.samples.append((round(time.monotonic() - self.t0, 3), mw / 1000.0))
+                t = round(time.monotonic() - self.t0, 3)
+                self.samples.append((t, mw / 1000.0))
+                # Peak temperature is a sampled fact, not max(start, end): a
+                # window that heats and cools inside itself would otherwise
+                # report a peak the sensor never observed.
+                if self.temp_reader is not None:
+                    try:
+                        c = self.temp_reader()
+                        if c is not None:
+                            self.temps.append((t, c))
+                    except Exception:
+                        pass
                 consecutive = 0
             except Exception as e:  # NVMLError / unsupported field on this card
                 self.dropped += 1
@@ -929,7 +942,6 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
     cooldown = cooldown_to_idle(pynvml, handle, *(cooldown_idle or (None, None)),
                                 max_wait_s=cooldown_max_s)
     temp_start = _read_gpu_temperature(pynvml, handle)
-    temp_peak = temp_start  # track peak as we go
     pace_hz = hz * SAMPLE_PACE_HEADROOM
 
     # Optional whole-run power trace (schema 1.3). Started BEFORE the tokenizer/
@@ -985,7 +997,9 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
 
         if tracer:
             phases["measure_start_s"] = tracer.elapsed()
-        sampler = PowerSampler(handle, hz=pace_hz)
+        sampler = PowerSampler(
+            handle, hz=pace_hz,
+            temp_reader=lambda: _read_gpu_temperature(pynvml, handle))
         sampler.start()
         t0 = time.monotonic()
         total_new = 0
@@ -1003,10 +1017,13 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
         if tracer:
             phases["measure_end_s"] = tracer.elapsed()
 
-        # Thermal: read end temperature and update peak
+        # Thermal: read the end temperature and take the peak over every
+        # in-window reading (the sampler's temperature samples included), so
+        # the block reports a temperature the sensor actually observed.
         temp_end = _read_gpu_temperature(pynvml, handle)
-        if temp_end is not None:
-            temp_peak = max(temp_peak or 0, temp_end)
+        peak_readings = [v for v in (temp_start, temp_end) if v is not None]
+        peak_readings.extend(c for _, c in sampler.temps)
+        temp_peak = max(peak_readings) if peak_readings else None
 
         if sampler.error or len(sampler.samples) < 2:
             raise PowerUnsupportedError(
@@ -1265,7 +1282,7 @@ def build_power_trace_block(files, sample_rate_hz):
     return {
         "format": "csv",
         "columns": ["t_s", "power_w"],
-        "sample_rate_hz": int(sample_rate_hz),
+        "sample_rate_hz": round(float(sample_rate_hz), 3),
         "window": "generation",
         # Machine-readable production stamp (schema 1.3-r7): present means
         # every file below was digest-verified at write time, so a missing
@@ -1339,13 +1356,24 @@ def _build_thermal_block(p, measured, amd_gpu):
 def _report_sample_rate_hz(p, measured, fp16_measured):
     """The ACHIEVED rate to declare in the report (protocol 4.1.2: achieved,
     not requested). Conservative across arms — the lowest window's achieved
-    rate — so no arm's sidecar sits below the declared number. Falls back to
-    the requested rate only for report shapes with no on-device arm."""
+    rate — so no arm's sidecar sits below the declared number. Fractional:
+    the achieved value is recorded, never rounded up to the 10 Hz floor.
+    Falls back to the requested rate only for report shapes with no on-device
+    arm."""
     rates = [m.get("sample_rate_achieved_hz") for m in (measured, fp16_measured)
              if m and m.get("sample_rate_achieved_hz")]
     if rates:
-        return int(round(min(rates)))
-    return int(p.get("sample_rate_hz", 10))
+        # No integer rounding: 9.6 must not be declared as 10 (that would
+        # launder a sub-floor run past 4.1.2), and 9.4 must not be turned
+        # into a schema-invalid 9. Record the achieved value as measured.
+        rate = round(min(rates), 3)
+        if rate < 10:
+            print("[ecocompute-mlcube] ACHIEVED sample rate %.3f Hz is below "
+                  "protocol 4.1.2's 10 Hz floor; the report records it "
+                  "honestly and tools/validate.py will flag the report."
+                  % rate, file=sys.stderr)
+        return rate
+    return float(p.get("sample_rate_hz", 10))
 
 
 def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
@@ -1469,6 +1497,15 @@ def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
                 "throughput_tokens_per_s")
             report["results"]["vs_fp16_energy_pct"] = round(
                 (measured["energy_per_token_mj"] - base) / base * 100.0, 1)
+        # 4.6.2 per-arm record: thermal.cooldown_* describe the primary arm;
+        # the baseline arm's enforced cooldown travels next to its energy and
+        # throughput numbers, so "per arm" holds in the report itself.
+        fp16_thermal = (fp16_measured or {}).get("thermal") or {}
+        if fp16_thermal.get("cooldown_s") is not None:
+            report["results"]["fp16_cooldown_s"] = fp16_thermal["cooldown_s"]
+        if fp16_thermal.get("cooldown_converged") is not None:
+            report["results"]["fp16_cooldown_converged"] = bool(
+                fp16_thermal["cooldown_converged"])
         if fp16_error and not fp16_measured:
             # The baseline arm failed after the primary arm succeeded: the
             # measurement stands, the missing comparison is disclosed here

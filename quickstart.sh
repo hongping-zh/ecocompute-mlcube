@@ -4,8 +4,8 @@
 # Recommended way to run this (verify before you execute - a release is
 # immutable and checksummed; `main` is neither):
 #
-#   curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.3-r9/quickstart.sh
-#   curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.3-r9/SHA256SUMS
+#   curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.3-r10/quickstart.sh
+#   curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.3-r10/SHA256SUMS
 #   sha256sum -c SHA256SUMS
 #   bash quickstart.sh
 #
@@ -46,6 +46,11 @@
 # It reads, and never writes, the ECOCOMPUTE_* variables listed below. It does
 # not touch your shell profile, system packages or GPU drivers.
 #
+# Exit codes (the native and docker paths propagate the entrypoint's code):
+#   0 measured (or --dry-run), 3 measured with a failed arm (a valid report,
+#   disclosed in it), 4 no on-device measurement (dataset-derived report),
+#   5 the written report failed schema validation. Exit 3 is not a retry.
+#
 # Overrides:
 #
 #   ECOCOMPUTE_MODEL       HF model id      (default TinyLlama/TinyLlama-1.1B-Chat-v1.0)
@@ -59,13 +64,16 @@
 #   ECOCOMPUTE_NO_BUILD=1  fail instead of building locally when the pull fails
 #   ECOCOMPUTE_MODE        docker | native  (default: docker if usable, else native)
 #   ECOCOMPUTE_REF         git ref to clone (default: main). Pin a release tag
-#                          (e.g. schema-1.3-r9) for a reproducible native run;
+#                          (e.g. schema-1.3-r10) for a reproducible native run;
 #                          existing checkouts at another ref are re-cloned.
 #   ECOCOMPUTE_SRC         checkout dir for native mode (default: on the data disk)
 #   ECOCOMPUTE_PREFETCH=1  ask the site for its prediction first and print it next
 #                          to your measurement (one HTTPS GET; off by default)
 #   ECOCOMPUTE_QUALITY=0   skip the perplexity probe (on by default; it runs after
 #                          the power sampler stops, so it never enters the energy)
+#   ECOCOMPUTE_POWER_TRACE=1  also write the whole-run power-trace sidecar CSV
+#                          (context for window re-cuts; the reported energy still
+#                          comes from the dedicated generation-window sampler)
 #   ECOCOMPUTE_READONLY=1  docker mode: add --read-only and a tmpfs /tmp, so the
 #                          container's filesystem is immutable apart from the two
 #                          mounts above (hardening; report a failure on your host)
@@ -104,6 +112,7 @@ if [ "${ECOCOMPUTE_PREFETCH:-0}" = "1" ]; then EXTRA_ARGS+=(--prefetch); fi
 # The quality probe is on by default: it reuses the already-loaded model after the
 # sampler stops, so it adds seconds and answers "did this quantization hurt?".
 if [ "${ECOCOMPUTE_QUALITY:-1}" = "0" ]; then EXTRA_ARGS+=(--no_quality_probe); fi
+if [ "${ECOCOMPUTE_POWER_TRACE:-0}" = "1" ]; then EXTRA_ARGS+=(--power_trace); fi
 OUT="${ECOCOMPUTE_OUT:-$PWD/ecocompute-out}"
 read -r -a GPU_ARGS <<< "${ECOCOMPUTE_GPU_ARGS---gpus all}"
 CACHE="${ECOCOMPUTE_CACHE:-$HOME/.cache/ecocompute-hf}"
@@ -290,6 +299,7 @@ PY
 
   say "measuring $PRECISION vs FP16 on $MODEL ($ITERATIONS decode iterations each)"
   say "first run also downloads the model into $HF_HOME"
+  rc=0
   python3 "$SRC/entrypoint.py" energy_estimate \
     --model "$MODEL" \
     --params_b "$PARAMS_B" \
@@ -298,9 +308,16 @@ PY
     --iterations "$ITERATIONS" \
     --warmup 2 \
     --output_dir "$OUT" \
-    "${EXTRA_ARGS[@]}"
-  summarize
-  exit 0
+    "${EXTRA_ARGS[@]}" || rc=$?
+  case "$rc" in
+    0|3|4) summarize ;;
+    5)
+      warn "the written report failed schema validation (exit 5) - do not publish it."
+      summarize ;;
+    *)
+      die "the measurement failed (exit $rc); no usable report was written." ;;
+  esac
+  exit "$rc"
 fi
 
 # --------------------------------------------------------------------- image --
@@ -357,17 +374,27 @@ measure() {
       "${EXTRA_ARGS[@]}"
 }
 
-if ! measure "${GPU_ARGS[@]}"; then
+rc=0
+measure "${GPU_ARGS[@]}" || rc=$?
+if [ "$rc" -eq 125 ] || [ "$rc" -eq 126 ] || [ "$rc" -eq 127 ]; then
   # Typically "could not select device driver with capabilities: [[gpu]]" - no
-  # driver or no container toolkit. Retry without GPU access so the run still
-  # produces a report and the pipeline is verified, but the report will carry
-  # basis != "measured" and the summary below says so.
+  # driver or no container toolkit (docker's own exit codes, not the
+  # entrypoint's). Retry without GPU access so the run still produces a
+  # report, but the result will be dataset-derived and the summary says so.
   if [ "${#GPU_ARGS[@]}" -gt 0 ]; then
     warn "docker could not start the container with GPU access. Retrying WITHOUT it: the pipeline gets verified, but the result will be dataset-derived, not a measurement."
-    measure
+    rc=0
+    measure || rc=$?
   else
     die "the container failed to start; see the docker error above."
   fi
 fi
-
-summarize
+case "$rc" in
+  0|3|4) summarize ;;
+  5)
+    warn "the written report failed schema validation (exit 5) - do not publish it."
+    summarize ;;
+  *)
+    die "the container exited $rc; no usable report was written (docker start failures are 125-127)." ;;
+esac
+exit "$rc"

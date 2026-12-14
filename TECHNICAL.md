@@ -33,7 +33,7 @@ ecocompute-mlcube/
 ├── mlcube.cpu.yaml      # CPU-only descriptor for GPU-less MLCube-contract verification / CI
 ├── Dockerfile           # production, multi-stage: cuda + torch + transformers + bitsandbytes + NVML
 ├── Dockerfile.cpu       # slim CPU image (verification/CI, no-GPU reference path only)
-├── entrypoint.py        # energy_estimate task: load → (quantize) → warmup → NVML 10Hz → infer → energy.json
+├── entrypoint.py        # energy_estimate task: load → (quantize) → warmup → NVML sampler (paced above the floor; achieved rate recorded) → infer → energy.json
 ├── requirements.txt     # top-level runtime deps, exact == pins
 ├── requirements.lock.txt# full transitive lock (pip freeze from the verified image)
 ├── requirements-dev.txt # pyyaml, jsonschema, pytest (tests only)
@@ -205,7 +205,7 @@ Added optional `quality` object (perplexity probe). Additive — 1.0 reports rem
 Added optional `power_trace` object (raw NVML sidecar). Additive — older reports remain valid.
 
 ### Schema 1.3-r5 (2026-10-19)
-Populated `thermal` block: GPU temperature at measurement start/end/peak via NVML. `basis: "measured"` for on-device reads, `basis: "unavailable"` for AMD/dry-run/measurement-failure paths. Protocol 4.6.2 session facts ride along: the arm order (randomized from a recorded seed by default) and, per arm, the enforced cooldown's actual wait (`cooldown_s`) and whether the card returned to idle (`cooldown_converged`).
+Populated `thermal` block: GPU temperature at measurement start/end/peak via NVML (from r10 the peak is sampled across the window's readings, see below). `basis: "measured"` for on-device reads, `basis: "unavailable"` for AMD/dry-run/measurement-failure paths. Protocol 4.6.2 session facts ride along: the arm order (randomized from a recorded seed by default) and the enforced cooldown's actual wait (`cooldown_s`) and whether the card returned to idle (`cooldown_converged`) for the primary arm; from schema 1.3-r10 the FP16 baseline arm's cooldown is recorded in `results.fp16_cooldown_s` / `results.fp16_cooldown_converged`.
 
 ### Schema 1.3-r6 (2026-10-21)
 Added optional `engine` object: inference engine identity (name, version, backend, model_format, artifact hash, tokenizer provenance, sync point). Absent means the transformers reference stack. Cross-engine runs are valid measurements but engine-relative — a separate comparability class, never pooled with the v1.1.0 transformers reference curves.
@@ -267,6 +267,9 @@ python3 entrypoint.py validate ecocompute-out/energy.json --profile v1.1-core
 | `protocol-conformant` | Schema-valid **plus** every Protocol v1.1 MUST (v1.1-core profile) |
 | `dataset-eligible` | Protocol-conformant plus reportability extras (power-trace sidecar, achieved sample rate, `basis: measured`); replication counts and review stay dataset-level |
 
+### Schema 1.3-r9 / r10 (2026-12)
+r9 (2026-12-14) added `thermal.cooldown_converged`, the optional provenance DOIs (`dataset_doi`, `reference_values_doi`), and the 4.7.7 headline-chain / 4.1.2 achieved-rate validator checks; the container's sampler now paces to a deadline and declares the ACHIEVED rate. r10 (2026-12-14) makes that declaration fractional (no integer rounding into or below the 10 Hz floor), samples the thermal peak during the window instead of taking max(first, last), records the FP16 baseline arm's cooldown in `results`, and makes `quickstart.sh` propagate the container's exit code (3 is a valid report with a failed arm, not a retry). Additive: `schema_version` stays `ecocompute-energy/1.3`; pre-r10 reports remain valid.
+
 **Exit codes** (CI-friendly):
 - `0` — conformant/eligible
 - `1` — schema-valid but violating (violations listed with the protocol clause number)
@@ -286,11 +289,11 @@ python3 entrypoint.py validate ecocompute-out/energy.json --profile v1.1-core
 
 **Provenance container identity (optional).** `provenance.code_commit` and `provenance.image` record the commit and image reference the producing container was built from, injected as Docker build args (`ECOMPUTE_CODE_COMMIT` / `ECOMPUTE_IMAGE_REF` → ENV, read by the entrypoint). A bare local run records `"unavailable"` honestly. These fields are **traceability, not endorsement**: whoever runs the build stamps the values, anyone can rebuild an image with arbitrary strings, and the validator (clause 5.4) checks only their shape — a non-empty string, never the truth. Schema-wise they are optional typed properties of the provenance object.
 
-**Pinned artifacts** (sha256 over the committed repository bytes, not a CRLF working-tree checkout; the values below reflect the 1.3-r7 validator rewrite in commit `202ffe0`, the exit-64 usage de-collision in the r6 release, the 4.7.5 co-location gate in `91cf8a4`, the Q4_0 enum extension in `cf7b8923`, the two optional #55 `results` fields, the issue #52 two-arm 4.7.7 fix with its review hardening, and the r9 additions below):
-- Report schema SHA-256: `39df3b185103b9bb60bc51f9955dffed09eab1f38d006dc70b4ce945dad59852`
-- `tools/validate.py` SHA-256: `27be0cca302bb037bf115dd2a61abba32fa606ded8f0a386a666ced2f9c20082`
+**Pinned artifacts** (sha256 over the committed repository bytes, not a CRLF working-tree checkout; the values below reflect the 1.3-r7 validator rewrite in commit `202ffe0`, the exit-64 usage de-collision in the r6 release, the 4.7.5 co-location gate in `91cf8a4`, the Q4_0 enum extension in `cf7b8923`, the two optional #55 `results` fields, the issue #52 two-arm 4.7.7 fix with its review hardening, and the r9/r10 additions below):
+- Report schema SHA-256: `8546a9690d3141d621c7a806713600e78a2b3574d18f0e77893ae8f5c94a2471`
+- `tools/validate.py` SHA-256: `be6ed1c81e47c762ec490b8a7fda0a309a5451fa4f568ba872cffe475826fc48`
 
-The schema hash changed additively since r7: the two optional #55 `results` fields, then the r9 additions — `thermal.cooldown_converged` (the 4.6.2 honest timeout record) and the optional `provenance.dataset_doi` / `provenance.reference_values_doi` DOIs; `schema_version` stays `ecocompute-energy/1.3`. The validator hash is the post-r8 file: r8 shipped the two-arm 4.7.7 fix; r9 adds the 4.7.7 headline-chain check and the 4.1.2 achieved-sample-rate check (issue #52, see CHANGELOG). The `schema-1.3-r9` release's `SHA256SUMS` / `SHA256SUMS.all` pin the hashes above, alongside that release's `quickstart.sh`.
+The schema hash changed additively since r7: the two optional #55 `results` fields, then the r9 additions — `thermal.cooldown_converged` (the 4.6.2 honest timeout record) and the optional `provenance.dataset_doi` / `provenance.reference_values_doi` DOIs; `schema_version` stays `ecocompute-energy/1.3`. The validator hash is the post-r8 file: r8 shipped the two-arm 4.7.7 fix; r9 adds the 4.7.7 headline-chain check and the 4.1.2 achieved-sample-rate check (issue #52, see CHANGELOG); r10 adds the 4.6.2 cooldown-record checks (primary and baseline arm), the positive-headline requirement on measured reports, and the seed-note requirement for randomized arms. The schema hash changes are additive plus one type relaxation: `sample_rate_hz` (measurement and power_trace) widens from integer to fractional number — the validator, not the schema, enforces the 10 Hz floor, so a slow host yields an honest, schema-valid, protocol-nonconformant report rather than a mislabelled schema failure. The `schema-1.3-r10` release's `SHA256SUMS` / `SHA256SUMS.all` pin the hashes above, alongside that release's `quickstart.sh`.
 
 ---
 

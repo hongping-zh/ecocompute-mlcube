@@ -75,7 +75,7 @@ def test_no_gpu_report_flags_each_gap():
 
 def test_schema_invalid_report_fails_first():
     d = load("conformant-v1.1.json")
-    d["measurement"]["sample_rate_hz"] = 5  # below the 10 Hz MUST
+    d["measurement"]["sample_rate_hz"] = "fast"  # not a number at all
     verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
     assert verdict == "schema-invalid"
     assert viol
@@ -834,3 +834,85 @@ def test_a_tampered_window_of_constant_timestamps_is_flagged(tmp_path):
     verdict, viol, _ = validate.validate_report(
         r, SCHEMA, "v1.1-core", report_dir=tmp_path)
     assert any("§4.1.2]" in v and "do not advance" in v for v in viol), viol
+
+
+# Schema 1.3-r10 hardening: the per-token headline can no longer be null on a
+# measured report (the chain's first edge), and 4.6.2's enforced cooldown must
+# be recorded per arm - present, numeric, and converged (false is a graded
+# failure, absent is not a pass). Fractional rates are schema-valid now, but
+# the 10 Hz floor still grades them.
+
+def test_measured_null_headline_is_a_violation():
+    r = load("conformant-v1.1.json")
+    r["results"]["energy_per_token_mj"] = None
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("§4.7.7]" in v and "energy_per_token_mj is None" in v
+               for v in viol), viol
+
+
+def test_randomized_measured_requires_cooldown_records():
+    r = load("conformant-v1.1.json")
+    del r["thermal"]["cooldown_converged"]
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("§4.6.2]" in v and "cooldown_converged not recorded" in v
+               for v in viol), viol
+
+    r = load("conformant-v1.1.json")
+    r["thermal"]["cooldown_converged"] = False
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("§4.6.2]" in v and "cooldown_converged is false" in v
+               for v in viol), viol
+
+    r = load("conformant-v1.1.json")
+    del r["thermal"]["cooldown_s"]
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("§4.6.2]" in v and "cooldown_s not recorded" in v
+               for v in viol), viol
+
+
+def test_randomized_measured_requires_the_seed_note():
+    """4.6.2 randomization is replayable only when the seed and the order it
+    produced travel with the report; deleting the note must not pass."""
+    r = load("conformant-v1.1.json")
+    r["thermal"]["note"] = ""
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("§4.6.2]" in v and "session note (seed/sequence)" in v
+               for v in viol), viol
+
+
+def test_baseline_cooldown_failure_is_graded_when_present():
+    """thermal.cooldown_* describe the primary arm; the baseline arm's
+    cooldown is optional in the schema but graded when recorded."""
+    r = load("conformant-v1.1.json")
+    r["results"]["fp16_cooldown_s"] = 240.0
+    r["results"]["fp16_cooldown_converged"] = False
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("§4.6.2]" in v and "fp16_cooldown_converged is false" in v
+               for v in viol), viol
+
+    r["results"]["fp16_cooldown_converged"] = True
+    r["results"]["fp16_cooldown_s"] = -5
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("§4.6.2]" in v and "fp16_cooldown_s is -5" in v
+               for v in viol), viol
+
+
+def test_fractional_rate_below_the_floor_is_a_protocol_violation():
+    """Schema 1.3-r10 accepts fractional achieved rates (9.4-9.9 are real
+    values), but 4.1.2's floor still grades them: the honest record must not
+    become a passing one, and must not be mislabelled schema-invalid either
+    (the old integer type turned 9.4 into a schema failure)."""
+    for rate in (9.6, 9.4, 5.0, 5):
+        r = load("conformant-v1.1.json")
+        r["measurement"]["sample_rate_hz"] = rate
+        verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+        assert verdict == "schema-valid", viol
+        assert any("§4.1.2]" in v and f"{rate!r}, below the 10 Hz minimum" in v
+                   for v in viol), viol

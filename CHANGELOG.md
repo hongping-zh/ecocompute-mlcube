@@ -9,6 +9,42 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
+## schema-1.3-r10 (2026-12-14)
+
+- **The declared sample rate is now the achieved rate, without integer
+  rounding.** `_report_sample_rate_hz` used `int(round(min(rates)))`, so a
+  host that achieved 9.6 Hz declared 10 and passed 4.1.2's floor, while a
+  9.4 Hz host declared 9 and the report failed schema validation as a
+  container defect. The report now declares the measured value (3 decimals)
+  and the schema accepts a fractional `sample_rate_hz` (the validator still
+  enforces the 10 Hz protocol floor). A sub-floor run is a schema-valid,
+  protocol-nonconformant report, not a schema failure.
+- **`temperature_peak_c` is a sampled peak.** The sampler reads NVML
+  temperature alongside power at every tick; the block reports the maximum
+  over the in-window readings (plus the start/end reads), not just
+  max(start, end), which could miss a spike that cooled before the end.
+- **Per-arm cooldown is persisted.** `thermal.cooldown_*` describe the
+  primary arm; the FP16 baseline arm's enforced cooldown is now recorded in
+  `results.fp16_cooldown_s` / `results.fp16_cooldown_converged`, so the r9
+  claim that the thermal record is per arm holds in the report itself.
+- **Validator closes the 4.6.2 and headline holes.** A measured report with
+  `energy_per_token_mj: null` now violates 4.7.7 (previously it skipped the
+  chain); a randomized measured arm must record `cooldown_converged`
+  (missing or false is a 6.2 violation) and a non-empty session note
+  (seed/sequence); a false baseline cooldown is flagged too. Pre-r9
+  fixed-order reports (which predate the field) keep their fixed-order
+  grading.
+- **`quickstart.sh` propagates the container's exit code.** Under `set -e`
+  the native path aborted on exit 3 before printing the summary, and the
+  docker path treated 3/4/5 as a container-start failure and retried
+  without the GPU, overwriting a valid measured report with a
+  dataset-derived one. Now 0/3/4 summarize and exit with the same code, 5
+  warns and exits 5, and only docker's own 125-127 trigger the no-GPU
+  retry. `ECOCOMPUTE_POWER_TRACE=1` exposes `--power_trace`.
+- **Docs:** the NVML outage note is five consecutive failed reads
+  (≈0.33 s at the 15 Hz pacing, not 0.5 s), and the pipeline description
+  no longer says the sampler runs at 10 Hz.
+
 ## schema-1.3-r9 (2026-12-14)
 
 - **Protocol 4.6.2 is now behaviour, not a footnote: randomized arm order +
