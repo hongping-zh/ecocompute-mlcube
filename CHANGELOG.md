@@ -9,6 +9,41 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
+## Unreleased (main, post-r10)
+
+- **`tools/check_regression.py` no longer divides by a null `Nstar`.** r9
+  published ampere/NF4 as a degenerate fit (`Nstar: null`, `S: 0`: dE is the
+  constant `A`). `predict()` divided by `Nstar` unconditionally and raised
+  `TypeError: unsupported operand type(s) for /: 'float' and 'NoneType'` on a
+  real A800/NF4 report (the same bug fixed in `tests/test_reference_sync.py`
+  when r9 landed was missed in `tools/`). A null `Nstar` now returns `A`,
+  matching `reference_estimate()`. `tools/check_regression.py`'s hash moves
+  on main.
+- **A cooldown that did not run is `cooldown_converged: null`, not `false`.**
+  `cooldown_to_idle()` returned `converged: False` when no wait could run —
+  the idle-reference probe read no power, or `--cooldown_max_s 0` — and the
+  r10 validator graded `false` as a timed-out cooldown, so a transient probe
+  failure turned an otherwise clean measurement into a non-conformant report.
+  `false` is now reserved for a wait that ran and did not reach idle. "Not
+  run" records `cooldown_s: 0` with `cooldown_converged: null` (the schema's
+  "no enforced wait ran" state; the baseline arm's pair travels the same way
+  in `results.fp16_cooldown_converged`) and the session note discloses why
+  (`no idle reference could be sampled before the session`, or
+  `cooldown disabled (--cooldown_max_s 0)`).
+- **The session note no longer contradicts an already-idle card.**
+  `thermal_session_note()` keyed on `waited_s` truthiness, so the common
+  "card already at its idle reference, 0 s waited, converged: true" case was
+  written as "no enforced inter-arm cooldown wait ran … a disclosed
+  deviation". It now reports the enforced cooldown finding the card idle.
+- **Validator: explicit `cooldown_converged: null` is honest when disclosed.**
+  On a randomized measured arm an absent `cooldown_converged` is still a
+  violation ("not recorded") and `false` is still a timed-out cooldown; an
+  explicit `null` is accepted only with `cooldown_s: 0` and a `thermal.note`
+  that discloses the missing cooldown, and a `null` with a positive
+  `cooldown_s` is flagged as self-contradictory. `tools/validate.py`'s hash
+  moves on main; the schema is unchanged, and the pins in `TECHNICAL.md`
+  still describe the schema-1.3-r10 release tree. Tests: +7 (257 total).
+
 ## schema-1.3-r10 (2026-12-14)
 
 - **The declared sample rate is now the achieved rate, without integer

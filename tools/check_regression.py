@@ -49,6 +49,8 @@ def load_curves(src):
 
 
 def predict(curve, n_params):
+    if curve.get("Nstar") is None:  # degenerate fit (S=0): dE is the constant A
+        return float(curve["A"])
     x = n_params / curve["Nstar"]
     return curve["A"] - curve["S"] * (x / (1.0 + x))
 

@@ -1052,10 +1052,18 @@ def _load_checker():
 chk = _load_checker()
 
 CURVES = {
-    "curves": {"ada": {"INT8": {"A": 272.7, "S": 291.9, "Nstar": 2.5938,
-                                "resid_std": 22.44, "stack": "0.45.5",
-                                "anchors": [{"N": 1.1, "dE": 146.11,
-                                             "gpu": "RTX 4090", "n": 1}]}}},
+    "curves": {
+        "ada": {"INT8": {"A": 272.7, "S": 291.9, "Nstar": 2.5938,
+                         "resid_std": 22.44, "stack": "0.45.5",
+                         "anchors": [{"N": 1.1, "dE": 146.11,
+                                      "gpu": "RTX 4090", "n": 1}]}},
+        # the published ampere/NF4 shape: degenerate fit, Nstar is null
+        "ampere": {"NF4": {"A": -1.0293, "S": 0.0, "Nstar": None,
+                           "resid_std": 2.7146, "stack": "unknown",
+                           "degenerate": True, "crossover_b": None,
+                           "anchors": [{"N": 7.0, "dE": -4.09, "gpu": "A800", "n": 2},
+                                       {"N": 14.0, "dE": 2.51, "gpu": "A800", "n": 2}]}},
+    },
     "borrow": {},
 }
 
@@ -1125,6 +1133,38 @@ def test_regression_check_prefers_an_anchor_at_the_same_size(tmp_path, capsys):
     # that agrees with the anchor must pass even though it is far from the fit.
     assert _run_check(tmp_path, _report(de=146.0)) == 0
     assert "anchors at this size" in capsys.readouterr().out
+
+
+def test_regression_check_predicts_a_degenerate_nstar_null_curve():
+    """The published ampere/NF4 curve has Nstar: null (S=0: dE is the constant
+    A). predict() used to divide by Nstar and crash with TypeError on a real
+    A800/NF4 report."""
+    assert chk.predict(CURVES["curves"]["ampere"]["NF4"], 3.0) == pytest.approx(-1.0293)
+
+
+def _ampere_nf4(de, bnb="0.46.0"):
+    r = _report(de=de, bnb=bnb)
+    r["system_under_test"] = {"gpu": "NVIDIA A800-SXM4-80GB", "gpu_arch": "ampere"}
+    r["workload"] = {"params_b": 3.0, "precision": "NF4"}
+    return r
+
+
+def test_regression_check_grades_a_degenerate_curve_by_direction_across_stacks(
+        tmp_path, capsys):
+    # bnb 0.46.0 vs the curve's unknown fit stack -> direction only; the
+    # predicted direction is the constant A (-1.03 %: quantized cheaper).
+    assert _run_check(tmp_path, _ampere_nf4(-10.5)) == 2
+    out = capsys.readouterr().out
+    assert "curve says dE = -1.0 %" in out and "agrees" in out
+    assert _run_check(tmp_path, _ampere_nf4(10.5)) == 1
+
+
+def test_regression_check_grades_a_degenerate_curve_by_magnitude_within_a_stack(tmp_path):
+    same_stack = json.loads(json.dumps(CURVES))
+    same_stack["curves"]["ampere"]["NF4"]["stack"] = "0.45.5"
+    # no anchor at 3B: the reference is the constant fit A = -1.03 %, band +-5.43
+    assert _run_check(tmp_path, _ampere_nf4(-3.0, bnb="0.45.5"), curves=same_stack) == 0
+    assert _run_check(tmp_path, _ampere_nf4(-10.5, bnb="0.45.5"), curves=same_stack) == 1
 
 
 # --- context_length -----------------------------------------------------------
@@ -1461,10 +1501,52 @@ def test_cooldown_to_idle_timeout_is_recorded_not_hidden(monkeypatch):
     assert out["waited_s"] == 6.0
 
 
-def test_cooldown_without_idle_reference_is_a_no_wait_deviation():
-    out = ecc.cooldown_to_idle(types.SimpleNamespace(), object(), None, None)
+def test_cooldown_already_idle_is_converged_with_zero_wait(monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(ecc.time, "monotonic", clock.monotonic)
+    monkeypatch.setattr(ecc.time, "sleep", clock.sleep)
+    nv = _fake_nvml_for_cooldown([12000], [30])
+    out = ecc.cooldown_to_idle(nv, object(), idle_watts=15.0, idle_temp_c=30,
+                               max_wait_s=10, poll_s=1.0)
     assert out["waited_s"] == 0.0
-    assert out["converged"] is False
+    assert out["converged"] is True
+
+
+def test_cooldown_that_did_not_run_is_null_not_false():
+    """No idle reference (probe failure) or a disabled cooldown is 'not run',
+    not a timed-out wait: converged: false is reserved for a wait that ran
+    and did not reach idle."""
+    no_ref = ecc.cooldown_to_idle(types.SimpleNamespace(), object(), None, None)
+    assert no_ref["waited_s"] == 0.0
+    assert no_ref["converged"] is None
+    disabled = ecc.cooldown_to_idle(types.SimpleNamespace(), object(), 15.0, 30,
+                                    max_wait_s=0)
+    assert disabled["waited_s"] == 0.0
+    assert disabled["converged"] is None
+
+
+def test_session_note_distinguishes_already_idle_from_no_wait_ran():
+    seq = "randomized (seed 1): NF4 first, then the FP16 baseline"
+    already = ecc.thermal_session_note(seq, {"waited_s": 0.0, "converged": True}, "cold")
+    assert "already at its idle reference" in already
+    assert "cooldown_s: 0, cooldown_converged: true" in already
+    assert "no enforced inter-arm cooldown wait ran" not in already
+    assert "deviation" not in already
+
+    waited = ecc.thermal_session_note(seq, {"waited_s": 41.0, "converged": True}, "cold")
+    assert "41.0 s, the card returned to its idle reference" in waited
+
+    timed_out = ecc.thermal_session_note(seq, {"waited_s": 240.0, "converged": False}, "cold")
+    assert "TIMED OUT" in timed_out
+
+    not_run = ecc.thermal_session_note(
+        seq, {"waited_s": 0.0, "converged": None,
+              "no_wait_reason": "no idle reference could be sampled before the session"},
+        "cold")
+    assert "no enforced inter-arm cooldown wait ran" in not_run
+    assert "cooldown_s: 0, cooldown_converged: null" in not_run
+    assert "no idle reference could be sampled before the session" in not_run
+    assert "disclosed deviation" in not_run
 
 
 def test_idle_reference_is_min_power_and_median_temp(monkeypatch):
@@ -1539,6 +1621,60 @@ def _arm_thermal():
             "temperature_start_c": 32, "temperature_steady_c": None,
             "temperature_end_c": 45, "temperature_peak_c": 48,
             "steady_state_reached": False}
+
+
+def test_a_cooldown_that_could_not_run_stays_protocol_conformant(tmp_path, monkeypatch):
+    """Probe failure (or --cooldown_max_s 0) means the enforced cooldown did
+    not run: the report records cooldown_s: 0 / cooldown_converged: null and
+    discloses why - never converged: false, which is reserved for a wait that
+    timed out - so an otherwise clean measurement is not graded non-conformant."""
+    sys.path.insert(0, str(REPO / "tools"))
+    import validate  # noqa: E402  (tools/validate.py, same import as test_validate)
+
+    # simulate the pinned GPU runtime so the only thing left to grade is the
+    # cooldown record itself (same setup as test_measured_report_reaches_...).
+    fake_versions = dict(ecc.reference_pins())
+    monkeypatch.setattr(ecc, "_pkg_version", lambda name: fake_versions.get(name))
+    fake_nvml = types.ModuleType("pynvml")
+    fake_nvml.nvmlInit = lambda: None
+    fake_nvml.nvmlSystemGetDriverVersion = lambda: b"550.54.14"
+    fake_nvml.nvmlShutdown = lambda: None
+    monkeypatch.setitem(sys.modules, "pynvml", fake_nvml)
+
+    def fake_measure(model_name, precision, batch_size, tokens, iterations,
+                     warmup, hz, **kw):
+        th = _arm_thermal()
+        th["cooldown_s"] = 0.0
+        th["cooldown_converged"] = None
+        return _measured(
+            energy_per_token_mj=(30.0 if precision == "FP16" else 39.1),
+            context_length=kw.get("context_length"), thermal=th)
+
+    _wire_fake_session(monkeypatch, fake_measure)
+    monkeypatch.setattr(ecc, "session_idle_reference", lambda: (None, None))
+    probe = ecc.run(_ns(gpu_arch="ada", params_b=1.1, precision="NF4",
+                        output_dir=str(tmp_path / "probe"), dry_run=False,
+                        arm_seed=7, thermal_mode="cold"))
+    jsonschema.validate(probe, SCHEMA)
+    thermal = probe["thermal"]
+    assert thermal["cooldown_s"] == 0.0
+    assert thermal["cooldown_converged"] is None
+    assert "no enforced inter-arm cooldown wait ran" in thermal["note"]
+    assert "no idle reference could be sampled before the session" in thermal["note"]
+    assert "seed 7" in thermal["note"]
+    # the baseline arm's pair travels as null too, never as false
+    assert probe["results"]["fp16_cooldown_s"] == 0.0
+    assert probe["results"]["fp16_cooldown_converged"] is None
+    verdict, viol, _ = validate.validate_report(probe, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+
+    monkeypatch.setattr(ecc, "session_idle_reference", lambda: (14.0, 31))
+    disabled = ecc.run(_ns(gpu_arch="ada", params_b=1.1, precision="NF4",
+                           output_dir=str(tmp_path / "disabled"), dry_run=False,
+                           arm_seed=7, thermal_mode="cold", cooldown_max_s=0))
+    jsonschema.validate(disabled, SCHEMA)
+    assert disabled["thermal"]["cooldown_converged"] is None
+    assert "cooldown disabled (--cooldown_max_s 0)" in disabled["thermal"]["note"]
 
 
 def test_a_failed_fp16_arm_keeps_the_measured_primary(tmp_path, monkeypatch):

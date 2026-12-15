@@ -391,7 +391,10 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
         # cooldown_converged field; they are graded on the fixed-order
         # deviation instead.) cooldown_s may be 0 when the card was already
         # at its idle reference; false convergence is a real failure of the
-        # arm separation, not a hidden footnote.
+        # arm separation, not a hidden footnote. An explicit null is the
+        # schema's "no enforced wait ran" state (no idle reference to converge
+        # to, or cooldown disabled): not a timeout, but it MUST be disclosed
+        # in the note - an absent field is still not recorded.
         if th.get("basis") == "measured" and ao in ("randomized", "counterbalanced"):
             cs = th.get("cooldown_s")
             if cs is None:
@@ -403,22 +406,41 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                 v.append(Violation(
                     "6.2", f"thermal.cooldown_s is {cs!r}",
                     "seconds waited must be a non-negative number"))
-            cc = th.get("cooldown_converged")
-            if cc is None:
+            if "cooldown_converged" not in th:
                 v.append(Violation(
                     "6.2", "thermal.cooldown_converged not recorded on a "
                     "randomized measured arm",
                     "4.6.2: whether the card returned to its idle reference "
                     "MUST be recorded (false is honest, absent is not)"))
-            elif cc is False:
-                v.append(Violation(
-                    "6.2", "thermal.cooldown_converged is false: the enforced "
-                    "cooldown timed out",
-                    "the arm began before the card returned to idle; the "
-                    "4.6.2 separation did not complete - cool the card and "
-                    "re-run (raise --cooldown_max_s if needed)"))
+            else:
+                cc = th.get("cooldown_converged")
+                if cc is False:
+                    v.append(Violation(
+                        "6.2", "thermal.cooldown_converged is false: the enforced "
+                        "cooldown timed out",
+                        "the arm began before the card returned to idle; the "
+                        "4.6.2 separation did not complete - cool the card and "
+                        "re-run (raise --cooldown_max_s if needed)"))
+                elif cc is None:
+                    if (isinstance(cs, (int, float)) and not isinstance(cs, bool)
+                            and cs > 0):
+                        v.append(Violation(
+                            "6.2", f"thermal.cooldown_converged is null but "
+                            f"cooldown_s is {cs}: a wait ran without a recorded "
+                            "outcome",
+                            "null is for a cooldown that did not run (cooldown_s: "
+                            "0); a wait that ran records true (reached idle) or "
+                            "false (timed out)"))
+                    elif "cooldown" not in str(th.get("note") or "").lower():
+                        v.append(Violation(
+                            "6.2", "thermal.cooldown_converged is null (no "
+                            "enforced cooldown ran) and thermal.note does not "
+                            "disclose it",
+                            "4.6.2: a cooldown that did not run is a deviation "
+                            "that MUST be disclosed in thermal.note"))
         # The baseline arm's cooldown is optional (schema 1.3-r10); when
-        # present it is graded like the primary arm's.
+        # present, false (a timed-out wait) or a negative wait is graded like
+        # the primary arm's.
         fcs = res.get("fp16_cooldown_s")
         if fcs is not None and not (isinstance(fcs, (int, float))
                                     and not isinstance(fcs, bool) and fcs >= 0):

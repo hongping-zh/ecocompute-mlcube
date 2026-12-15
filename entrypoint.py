@@ -786,12 +786,18 @@ def cooldown_to_idle(pynvml, handle, idle_watts, idle_temp_c,
 
     A fixed sleep is not an enforced cooldown — convergence is recorded, so a
     wait that times out shows up in the report (cooldown_converged: false)
-    instead of hiding in a footnote.
+    instead of hiding in a footnote. When no wait can run (cooldown disabled,
+    or no idle reference to converge to) the outcome is unknown, not a timeout:
+    converged is None and the report records cooldown_s: 0 with that null.
     """
     t0 = time.monotonic()
     watts = temp = None
     if max_wait_s <= 0 or idle_watts is None:
-        return {"waited_s": 0.0, "converged": False, "watts": None, "temp_c": None,
+        why = ("cooldown disabled (max_wait_s %s <= 0)" % max_wait_s
+               if max_wait_s <= 0 else "no idle reference to converge to")
+        print("[ecocompute-mlcube] cooldown to idle: not run (%s); recording "
+              "cooldown_s: 0, cooldown_converged: null." % why, file=sys.stderr)
+        return {"waited_s": 0.0, "converged": None, "watts": None, "temp_c": None,
                 "idle_watts": idle_watts, "idle_temp_c": idle_temp_c,
                 "max_wait_s": max_wait_s}
     while time.monotonic() - t0 < max_wait_s:
@@ -820,9 +826,10 @@ def cooldown_to_idle(pynvml, handle, idle_watts, idle_temp_c,
 def session_idle_reference():
     """(idle_watts, idle_temp_c) sampled once before any arm; (None, None) on failure.
 
-    A failed NVML pass here degrades the enforced cooldown to the disclosed
-    no-wait deviation (cooldown_s: 0) rather than aborting: the measurement
-    itself opens NVML again and fails loudly on its own if the card is unusable.
+    A failed NVML pass here means the enforced cooldown cannot run; it is
+    recorded as a disclosed deviation (cooldown_s: 0, cooldown_converged: null)
+    rather than aborting: the measurement itself opens NVML again and fails
+    loudly on its own if the card is unusable.
     """
     try:
         import pynvml
@@ -836,8 +843,8 @@ def session_idle_reference():
             pynvml.nvmlShutdown()
     except Exception as e:
         print("[ecocompute-mlcube] idle reference unavailable (%s); the enforced "
-              "cooldown degrades to a disclosed no-wait deviation "
-              "(cooldown_s: 0)." % e, file=sys.stderr)
+              "cooldown cannot run and is recorded as a disclosed deviation "
+              "(cooldown_s: 0, cooldown_converged: null)." % e, file=sys.stderr)
         return (None, None)
 
 
@@ -865,14 +872,23 @@ def resolve_arm_order(precision, mode, seed=None):
 
 def thermal_session_note(sequence, cooldown, thermal_mode):
     """The disclosure note every measured thermal block carries."""
-    if cooldown.get("waited_s"):
-        cool_txt = ("an enforced cooldown to idle ran before this arm (%s s%s)"
-                    % (cooldown["waited_s"],
-                       ", the card returned to its idle reference" if cooldown.get("converged")
-                       else "; the wait TIMED OUT without reaching it"))
+    waited = cooldown.get("waited_s")
+    converged = cooldown.get("converged")
+    if converged is True and waited:
+        cool_txt = ("an enforced cooldown to idle ran before this arm (%s s, "
+                    "the card returned to its idle reference)" % waited)
+    elif converged is True:
+        cool_txt = ("the enforced cooldown to idle before this arm found the "
+                    "card already at its idle reference (cooldown_s: 0, "
+                    "cooldown_converged: true)")
+    elif converged is False:
+        cool_txt = ("an enforced cooldown to idle ran before this arm (%s s; "
+                    "the wait TIMED OUT without reaching it)" % waited)
     else:
-        cool_txt = ("no enforced inter-arm cooldown wait ran (cooldown_s: 0; "
-                    "4.6.2's cooldown MUST is a disclosed deviation of this run)")
+        why = cooldown.get("no_wait_reason") or "the cooldown did not run"
+        cool_txt = ("no enforced inter-arm cooldown wait ran (%s; cooldown_s: 0, "
+                    "cooldown_converged: null; 4.6.2's cooldown MUST is a "
+                    "disclosed deviation of this run)" % why)
     return (
         "Arm order: %s. Protocol 4.6.2: %s. The container does not verify "
         "steady state, so steady_state_reached: false is recorded as the honest "
@@ -1071,7 +1087,9 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
                 "warmup_runs": warmup,
                 # Protocol 4.6.2 enforced cooldown: the actual wait before this
                 # arm, and whether the card actually returned to its idle
-                # reference (a timed-out wait is recorded as such, not hidden).
+                # reference (a timed-out wait is recorded as such, not hidden;
+                # null = no enforced wait ran, e.g. no idle reference to
+                # converge to, or --cooldown_max_s 0).
                 "cooldown_s": cooldown["waited_s"],
                 "cooldown_converged": cooldown["converged"],
                 "temperature_start_c": temp_start,
@@ -1503,9 +1521,12 @@ def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
         fp16_thermal = (fp16_measured or {}).get("thermal") or {}
         if fp16_thermal.get("cooldown_s") is not None:
             report["results"]["fp16_cooldown_s"] = fp16_thermal["cooldown_s"]
-        if fp16_thermal.get("cooldown_converged") is not None:
-            report["results"]["fp16_cooldown_converged"] = bool(
-                fp16_thermal["cooldown_converged"])
+        if "cooldown_converged" in fp16_thermal:
+            # null (no enforced wait ran) travels as null, never as false:
+            # false is reserved for a wait that timed out.
+            report["results"]["fp16_cooldown_converged"] = (
+                None if fp16_thermal["cooldown_converged"] is None
+                else bool(fp16_thermal["cooldown_converged"]))
         if fp16_error and not fp16_measured:
             # The baseline arm failed after the primary arm succeeded: the
             # measurement stands, the missing comparison is disclosed here
@@ -1807,10 +1828,17 @@ def run(args):
                 # Session facts ride with every arm's block; the report uses
                 # the primary arm's copy.
                 th["arm_order"] = arm_order
+                no_wait_reason = None
+                if th.get("cooldown_converged") is None:
+                    no_wait_reason = (
+                        "cooldown disabled (--cooldown_max_s %d)" % cooldown_max_s
+                        if cooldown_max_s <= 0
+                        else "no idle reference could be sampled before the session")
                 th["note"] = thermal_session_note(
                     sequence,
                     {"waited_s": th.get("cooldown_s"),
-                     "converged": th.get("cooldown_converged")},
+                     "converged": th.get("cooldown_converged"),
+                     "no_wait_reason": no_wait_reason},
                     thermal_mode)
         measured = results.get("primary")
         fp16_measured = results.get("fp16")

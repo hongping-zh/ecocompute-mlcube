@@ -874,6 +874,40 @@ def test_randomized_measured_requires_cooldown_records():
                for v in viol), viol
 
 
+def test_randomized_measured_cooldown_null_is_honest_when_disclosed():
+    """cooldown_s: 0 + cooldown_converged: null is the schema's "no enforced
+    wait ran" state (idle-reference probe failed / cooldown disabled). It is
+    not a timeout - false is - and, disclosed in the note, not a violation."""
+    r = load("conformant-v1.1.json")
+    r["thermal"]["cooldown_s"] = 0.0
+    r["thermal"]["cooldown_converged"] = None
+    r["thermal"]["note"] = (
+        "Arm order: randomized (seed 7): NF4 first, then the FP16 baseline. "
+        "Protocol 4.6.2: no enforced inter-arm cooldown wait ran (no idle "
+        "reference could be sampled before the session; cooldown_s: 0, "
+        "cooldown_converged: null; 4.6.2's cooldown MUST is a disclosed "
+        "deviation of this run).")
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+
+    # ... but null must not silently replace the record: without a note that
+    # discloses the missing cooldown it is a violation.
+    r["thermal"]["note"] = ("Arm order: randomized (seed 7): NF4 first, then "
+                            "the FP16 baseline.")
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("§4.6.2]" in v and "does not disclose" in v for v in viol), viol
+
+    # null with a positive wait is self-contradictory: a wait ran, so its
+    # outcome is true or false, not "no wait ran".
+    r["thermal"]["note"] = "randomized (seed 7); cooldown not enforced"
+    r["thermal"]["cooldown_s"] = 12.0
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("§4.6.2]" in v and "cooldown_converged is null but cooldown_s is 12.0" in v
+               for v in viol), viol
+
+
 def test_randomized_measured_requires_the_seed_note():
     """4.6.2 randomization is replayable only when the seed and the order it
     produced travel with the report; deleting the note must not pass."""
@@ -902,6 +936,13 @@ def test_baseline_cooldown_failure_is_graded_when_present():
     assert verdict == "schema-valid", viol
     assert any("§4.6.2]" in v and "fp16_cooldown_s is -5" in v
                for v in viol), viol
+
+    # "no enforced wait ran" on the baseline arm travels as null and is not
+    # mistaken for a timed-out cooldown.
+    r["results"]["fp16_cooldown_s"] = 0.0
+    r["results"]["fp16_cooldown_converged"] = None
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
 
 
 def test_fractional_rate_below_the_floor_is_a_protocol_violation():
