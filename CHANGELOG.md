@@ -9,7 +9,12 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
-## Unreleased (main, post-r10)
+## schema-1.3-r11 (2026-12-15)
+
+Patch release over r10, no schema change: the report schema and
+`schema_version` (`ecocompute-energy/1.3`) stay as r10 published them; the
+container, the validator and `tools/check_regression.py` stop contradicting
+themselves on the cases below.
 
 - **`tools/check_regression.py` no longer divides by a null `Nstar`.** r9
   published ampere/NF4 as a degenerate fit (`Nstar: null`, `S: 0`: dE is the
@@ -18,7 +23,7 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   real A800/NF4 report (the same bug fixed in `tests/test_reference_sync.py`
   when r9 landed was missed in `tools/`). A null `Nstar` now returns `A`,
   matching `reference_estimate()`. `tools/check_regression.py`'s hash moves
-  on main.
+  with this release.
 - **A cooldown that did not run is `cooldown_converged: null`, not `false`.**
   `cooldown_to_idle()` returned `converged: False` when no wait could run —
   the idle-reference probe read no power, or `--cooldown_max_s 0` — and the
@@ -41,8 +46,8 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   explicit `null` is accepted only with `cooldown_s: 0` and a `thermal.note`
   that discloses the missing cooldown, and a `null` with a positive
   `cooldown_s` is flagged as self-contradictory. `tools/validate.py`'s hash
-  moves on main; the schema is unchanged, and the pins in `TECHNICAL.md`
-  still describe the schema-1.3-r10 release tree. Tests: +7 (257 total).
+  moves with this release; the schema is unchanged (`8546a969…`), and every
+  `schema-1.3-rN` pointer names r11. Tests: +7 (257 total).
 
 ## schema-1.3-r10 (2026-12-14)
 
