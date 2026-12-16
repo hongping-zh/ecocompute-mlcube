@@ -71,7 +71,7 @@ bash quickstart.sh
 mkdir -p out
 docker run --rm --gpus all --user "$(id -u):$(id -g)" \
   -v "$PWD/out:/workspace/outputs" \
-  ghcr.io/hongping-zh/ecocompute-mlcube@sha256:8827c6021dd36f66286ae515cc88b088546d4bbc44e59066cf1c360db8b03ded \
+  ghcr.io/hongping-zh/ecocompute-mlcube@sha256:b8b1e8571e59343a9b503fa26ccc1bdd58c4c8d0e19210b6cb0e35724de91f3e \
   energy_estimate \
   --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --params_b 1.1 \
   --precision NF4 --gpu_arch auto --output_dir /workspace/outputs --share
@@ -131,7 +131,7 @@ The quickstart script auto-detects which mode to use:
 
 | Mode | When | What it does |
 |---|---|---|
-| **docker** | Docker daemon responds | Pulls the digest-pinned image (`ghcr.io/…/ecocompute-mlcube@sha256:8827c602…`; override with `ECOCOMPUTE_IMAGE`), runs with `--gpus all`; nothing installed on host |
+| **docker** | Docker daemon responds | Pulls the digest-pinned image (`ghcr.io/…/ecocompute-mlcube@sha256:b8b1e857…`; override with `ECOCOMPUTE_IMAGE`), runs with `--gpus all`; nothing installed on host |
 | **native** | No usable Docker (rented GPU instances are themselves containers) | Clones repo, installs into venv, reuses host's CUDA PyTorch; keeps checkout/venv/model cache on data disk |
 
 **Force a mode:**

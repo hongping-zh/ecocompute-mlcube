@@ -101,8 +101,18 @@ remain valid.
   `schema-1.4-rN` train.
 - **Pinned artifact hashes.** `schema/energy.schema.json` moves to
   `094bec15…`; `tools/validate.py` moves to `df5b2d55…` (full hashes in
-  TECHNICAL.md "Pinned artifacts" and on the release page). Tests: 311 total
+  TECHNICAL.md "Pinned artifacts" and on the release page). Tests: 312 total
   (was 285 at r11).
+- **Image and pinned assets.** The tag-triggered image build on `e22d9a9`
+  failed on a latent Dockerfile bug (`useradd --uid 1000`; Ubuntu 24.04
+  already ships uid 1000); fixed in `b47a367` without moving the tag, and
+  the r12 image was built from that fix:
+  `ghcr.io/hongping-zh/ecocompute-mlcube@sha256:b8b1e8571e59343a9b503fa26ccc1bdd58c4c8d0e19210b6cb0e35724de91f3e` (pushed as
+  `:sha-b47a367` and, at build time, `:latest`; `:0.1.0` remains the r11
+  image, so pin the digest). This follow-up commit pins the digest in
+  `quickstart.sh`, `run.sh`, README and QUICKSTART; the `schema-1.4-r12`
+  release assets `quickstart.sh` and `run-v6/run.sh` are taken from it
+  (schema and validator are unchanged from the tag).
 
 ## schema-1.3-r11 (2026-12-15)
 

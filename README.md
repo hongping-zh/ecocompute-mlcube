@@ -97,7 +97,7 @@ docker run --rm --gpus all --user "$(id -u):$(id -g)" \
   -v "$PWD/ecocompute-out:/workspace/outputs" \
   -v "$HOME/.cache/ecocompute-hf:/workspace/models/.hf" \
   -e HOME=/workspace/models/.hf -e HF_HOME=/workspace/models/.hf \
-  ghcr.io/hongping-zh/ecocompute-mlcube@sha256:8827c6021dd36f66286ae515cc88b088546d4bbc44e59066cf1c360db8b03ded \
+  ghcr.io/hongping-zh/ecocompute-mlcube@sha256:b8b1e8571e59343a9b503fa26ccc1bdd58c4c8d0e19210b6cb0e35724de91f3e \
   energy_estimate --model Qwen/Qwen2.5-3B-Instruct --params_b 3 \
   --precision NF4 --batch_size 32 --output_dir /workspace/outputs
 

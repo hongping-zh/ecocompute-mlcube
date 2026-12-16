@@ -12,7 +12,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 PREFIX = "ECO" + "COMPUTE"
-DIGEST = "sha256:8827c6021dd36f66286ae515cc88b088546d4bbc44e59066cf1c360db8b03ded"
+DIGEST = "sha256:b8b1e8571e59343a9b503fa26ccc1bdd58c4c8d0e19210b6cb0e35724de91f3e"
 
 
 def _read(rel):
