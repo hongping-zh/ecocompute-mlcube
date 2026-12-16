@@ -43,9 +43,11 @@ All function names below are in [`entrypoint.py`](../entrypoint.py).
    same loaded model. With `--power_trace`, a separate sampler records the
    whole run and phase markers, including loading and quality evaluation.
 7. `build_report()` produces `energy.json`. Only an on-device measurement has
-   `measurement_source: "direct-nvml"` and `results.basis: "measured"`. No-GPU,
+   `measurement_source: "direct-nvml"` and `results.basis: "measured"` — the
+   validator requires them in both directions for protocol conformance. No-GPU,
    dry-run and failed-measurement paths use labelled dataset-derived values
-   (or `basis: "unavailable"` when no reference exists).
+   (or `basis: "unavailable"` when no reference exists) and are schema-valid at
+   best, never protocol-conformant.
 
 The contract tests in [`tests/test_energy.py`](../tests/test_energy.py) cover
 report construction, CLI parameters, reference fallback, quality and traces.

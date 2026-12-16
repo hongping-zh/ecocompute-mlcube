@@ -9,6 +9,27 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
+## main (unreleased, after schema-1.3-r11)
+
+- **Validator: the basis-relabel bypass is closed.** The measured-report checks
+  (4.1.4 provenance, 4.2 same-session FP16 baseline, 4.7.7 headline chain) all
+  hung on `results.basis == "measured"`, and `measurement_source: "direct-nvml"`
+  paired with a non-measured basis was not itself a violation. A report could
+  therefore shrink `energy_per_token_mj` 10x, restate `vs_fp16_energy_pct` to
+  match, flip `results.basis` to `interpolated` (optionally also relabelling
+  `measurement_source` as a dataset fallback), and return `protocol-conformant`
+  with 0 violations. Now:
+  - §4.1.4 is two-way — `basis: measured` requires `measurement_source:
+    direct-nvml` and vice versa — and protocol conformance is reserved for
+    measured reports: any non-measured `results.basis` is schema-valid at best.
+  - 4.1.1 and 4.2 key off a measured provenance claim (`basis: measured` or
+    `source: direct-nvml`), not the bare `basis` label.
+  - The 4.7.7 headline chain requires all three fields on a measured claim and
+    still closes the arithmetic whenever those fields are present, whatever
+    the labels say.
+  - Tests: +5 (285 total). `tools/validate.py`'s hash moves
+    (`ceb800a7…`); the schema is unchanged (`8546a969…`).
+
 ## schema-1.3-r11 (2026-12-15)
 
 Patch release over r10, no schema change: the report schema and

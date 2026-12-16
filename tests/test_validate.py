@@ -71,6 +71,10 @@ def test_no_gpu_report_flags_each_gap():
     # so the gap flagged there is the missing arm order, not a missing block
     for frag in ("warm-up", "software block missing", "arm order not recorded"):
         assert frag in joined
+    # the fallback carries no total/tokens, so the chain-required-field checks
+    # must not fire on it; it is held back by the measured-only boundary
+    assert not any("4.7.7" in v for v in viol), joined
+    assert any("§4.1.4]" in v for v in viol), joined
 
 
 def test_schema_invalid_report_fails_first():
@@ -96,6 +100,44 @@ def test_measured_basis_requires_direct_nvml():
     verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
     assert verdict == "schema-valid"
     assert any("direct-nvml" in v for v in viol)
+
+
+def test_direct_nvml_requires_measured_basis():
+    """4.1.4 is two-way: direct-NVML is an on-device measurement, so pairing
+    it with a non-measured results.basis contradicts the provenance."""
+    d = load("conformant-v1.1.json")
+    d["results"]["basis"] = "interpolated"
+    verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("§4.1.4]" in v and "direct-nvml" in v and "results.basis" in v
+               for v in viol), viol
+
+
+def test_non_measured_report_cannot_be_protocol_conformant():
+    """The B-rung certificate is for measured reports only. An otherwise
+    complete fallback-labelled report is schema-valid at best, even when all
+    of its arithmetic closes."""
+    d = load("conformant-v1.1.json")
+    d["results"]["basis"] = "interpolated"
+    d["measurement_source"] = "ecocompute-dataset (no local GPU)"
+    verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    joined = "\n".join(viol)
+    assert "§4.1.4]" in joined and "protocol conformance requires" in joined, joined
+    assert not any("4.7.7" in v for v in viol), viol
+
+
+def test_baseline_gap_is_still_checked_when_basis_label_is_flipped():
+    """4.2 must not be switched off by relabelling basis: a quantized report
+    with direct-nvml provenance still needs its same-session FP16 baseline."""
+    d = load("conformant-v1.1.json")
+    d["results"]["basis"] = "interpolated"
+    d["results"]["vs_fp16_energy_pct"] = None
+    d["results"]["fp16_energy_per_token_mj"] = None
+    verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("FP16 baseline" in v for v in viol), viol
+    assert any("direct-nvml" in v for v in viol), viol
 
 
 def test_honest_thermal_failure_states_pass():
@@ -777,6 +819,49 @@ def test_total_must_follow_from_per_token_times_tokens(tmp_path):
     # the sidecar, its digest and the vs-FP16 arithmetic are all untouched
     assert not any("4.7.5" in v or "4.7.6" in v for v in viol), viol
     assert not any("4.2.1" in v for v in viol), viol
+
+
+def test_basis_flip_cannot_switch_off_the_headline_chain(tmp_path):
+    """The exact bypass: shrink the per-token headline 10x, restate vs-FP16,
+    then change results.basis from measured to interpolated. The remaining
+    direct-nvml source contradicts the label (4.1.4) AND the headline chain
+    over the fields still present must still close (4.7.7)."""
+    r = _conformant_l0_report(tmp_path)
+    r["results"]["energy_per_token_mj"] = round(
+        r["results"]["energy_per_token_mj"] / 10.0, 3)
+    r["results"]["vs_fp16_energy_pct"] = round(
+        (r["results"]["energy_per_token_mj"]
+         / r["results"]["fp16_energy_per_token_mj"] - 1.0) * 100.0, 1)
+    r["results"]["basis"] = "interpolated"
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert verdict == "schema-valid", viol
+    joined = "\n".join(viol)
+    assert "§4.7.7]" in joined and "does not round to energy_per_token_mj" in joined, joined
+    assert "§4.1.4]" in joined and "direct-nvml" in joined, joined
+    assert not any("4.7.5" in v or "4.7.6" in v or "4.2.1" in v for v in viol), viol
+
+
+def test_basis_and_source_flip_cannot_switch_off_the_headline_chain(tmp_path):
+    """The stronger bypass: relabel both provenance fields as a dataset
+    fallback. The report is not conformant (1.4: conformance requires a
+    measured report), and the arithmetic over the fields it still carries is
+    still graded (4.7.7)."""
+    r = _conformant_l0_report(tmp_path)
+    r["results"]["energy_per_token_mj"] = round(
+        r["results"]["energy_per_token_mj"] / 10.0, 3)
+    r["results"]["vs_fp16_energy_pct"] = round(
+        (r["results"]["energy_per_token_mj"]
+         / r["results"]["fp16_energy_per_token_mj"] - 1.0) * 100.0, 1)
+    r["results"]["basis"] = "interpolated"
+    r["measurement_source"] = "ecocompute-dataset (no local GPU)"
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert verdict == "schema-valid", viol
+    joined = "\n".join(viol)
+    assert "§4.7.7]" in joined and "does not round to energy_per_token_mj" in joined, joined
+    assert "§4.1.4]" in joined and "protocol conformance requires" in joined, joined
+    assert not any("4.7.5" in v or "4.7.6" in v or "4.2.1" in v for v in viol), viol
 
 
 def test_measured_report_requires_the_total_for_the_chain():

@@ -191,7 +191,10 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
     A report that does not RECORD a protocol-required fact (window, decoding,
     arm order, iterations, ...) cannot be verified against it - it is
     schema-valid, never protocol-conformant. Honest failure states
-    (steady_state_reached: false, basis: unavailable) are still valid.
+    (steady_state_reached: false, thermal basis: unavailable) are still
+    valid; a results.basis other than measured is not protocol-conformant.
+    Provenance is two-way (measured <-> direct-nvml), and arithmetic checks
+    on fields the report carries are never gated on that label.
 
     report_dir: directory holding the report's sidecar CSVs. When given, the
     L0 recompute clauses (4.7.5-4.7.8) re-derive the declared digests and
@@ -219,13 +222,31 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
             "a 1.0 report can be schema-valid but never protocol-conformant"))
 
     # --- 4.1 Power measurement ---
+    # Provenance is a two-way contract, and protocol conformance only exists
+    # for a measured report: a self-declared `basis` must not be able to
+    # relabel a measurement as derived and switch the measured-report checks
+    # off. Every combination other than measured + direct-nvml is flagged.
     if basis == "measured" and src != "direct-nvml":
         v.append(Violation(
             "1.4", "basis: measured requires measurement_source: direct-nvml "
             f"(found {src!r})",
             "values derived from TDP or vendor typical power MUST NOT be "
             "reported as measurements"))
-    if basis == "measured":
+    elif src == "direct-nvml" and basis != "measured":
+        v.append(Violation(
+            "1.4", "measurement_source: direct-nvml requires results.basis: "
+            f"measured (found {basis!r})",
+            "direct-NVML telemetry is an on-device measurement; a report that "
+            "did not measure on-device MUST NOT label itself direct-nvml"))
+    elif basis != "measured":
+        v.append(Violation(
+            "1.4", f"results.basis is {basis!r}; protocol conformance requires "
+            "a measured report (basis: measured, measurement_source: "
+            "direct-nvml)",
+            "a report that fell back to dataset-derived values must name the "
+            "fallback and is schema-valid at best, never protocol-conformant"))
+    measured_claim = basis == "measured" or src == "direct-nvml"
+    if measured_claim:
         method = str(m.get("method") or "")
         if "nvml" not in method.lower():
             v.append(Violation(
@@ -240,7 +261,7 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
             "the report MUST record the ACHIEVED rate, and it MUST be >= 10 Hz"))
 
     # --- 4.2 Baseline: EVERY non-FP16 precision, not just NF4/INT8 ---
-    if precision != "FP16" and basis == "measured":
+    if precision != "FP16" and measured_claim:
         if res.get("vs_fp16_energy_pct") is None or res.get("fp16_energy_per_token_mj") is None:
             v.append(Violation(
                 "2.1", f"{precision or 'quantized'} measured report lacks the "
@@ -278,29 +299,36 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
     # hold for them too: the per-token figure times the token count has to
     # reproduce the stored total. Both are stored rounded (total to 1 mJ,
     # mJ/token to 0.001 mJ, i.e. up to 0.5 uJ per token over the run).
+    #
+    # The chain is arithmetic on fields the report actually carries, so it
+    # must not hang on the self-declared basis label: measured reports must
+    # carry every field, and any report whose three chain fields are present
+    # (whatever its labels say) must still close the arithmetic.
     base_total = res.get("total_energy_joules")
-    if basis == "measured":
-        total_ok = isinstance(base_total, (int, float)) \
-            and not isinstance(base_total, bool) and base_total > 0
-        n_tok = res.get("tokens_generated")
-        n_ok = isinstance(n_tok, (int, float)) and not isinstance(n_tok, bool) \
-            and float(n_tok).is_integer() and n_tok > 0
+    n_tok = res.get("tokens_generated")
+    total_ok = isinstance(base_total, (int, float)) \
+        and not isinstance(base_total, bool) and base_total > 0
+    n_ok = isinstance(n_tok, (int, float)) and not isinstance(n_tok, bool) \
+        and float(n_tok).is_integer() and n_tok > 0
+    e_ok = isinstance(e_mj, (int, float)) and not isinstance(e_mj, bool) \
+        and e_mj > 0
+    check_chain = False
+    if measured_claim:
         if not total_ok:
             v.append(Violation(
-                "7.7", "basis: measured without a positive "
+                "7.7", "measured report without a positive "
                 f"results.total_energy_joules (found {base_total!r})",
                 "the total is the link the measure-window integral checks "
                 "against; a measured report that omits it severs the L0 "
                 "chain at its first edge"))
         elif not n_ok:
             v.append(Violation(
-                "7.7", "basis: measured without a positive integer "
+                "7.7", "measured report without a positive integer "
                 f"results.tokens_generated (found {n_tok!r})",
                 "without the token count the per-token headline cannot be "
                 "aggregated back to the total - an unverifiable claim is "
                 "not a passing one"))
-        elif not (isinstance(e_mj, (int, float)) and not isinstance(e_mj, bool)
-                  and e_mj > 0):
+        elif not e_ok:
             v.append(Violation(
                 "7.7", f"results.energy_per_token_mj is {e_mj!r} on a "
                 "measured report",
@@ -308,18 +336,22 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                 "quote; a measured report MUST record it as a positive number "
                 "- the chain starts here"))
         else:
-            implied_total = e_mj * float(n_tok) / 1000.0
-            tol_total = 5e-4 + 5e-7 * float(n_tok)
-            if abs(base_total - implied_total) > tol_total:
-                v.append(Violation(
-                    "7.7", f"results.total_energy_joules {base_total!r} does "
-                    f"not round to energy_per_token_mj {e_mj!r} x "
-                    f"tokens_generated {n_tok!r} = {implied_total:.6f} J",
-                    "the headline chain must close: total = per-token x "
-                    "tokens (mJ-per-token storage floor allowed). The sidecar "
-                    "integral and the vs-FP16 ratio both hang off these two "
-                    "numbers; when they disagree, at least one of them is "
-                    "not the measurement"))
+            check_chain = True
+    elif total_ok and n_ok and e_ok:
+        check_chain = True
+    if check_chain:
+        implied_total = e_mj * float(n_tok) / 1000.0
+        tol_total = 5e-4 + 5e-7 * float(n_tok)
+        if abs(base_total - implied_total) > tol_total:
+            v.append(Violation(
+                "7.7", f"results.total_energy_joules {base_total!r} does "
+                f"not round to energy_per_token_mj {e_mj!r} x "
+                f"tokens_generated {n_tok!r} = {implied_total:.6f} J",
+                "the headline chain must close: total = per-token x "
+                "tokens (mJ-per-token storage floor allowed). The sidecar "
+                "integral and the vs-FP16 ratio both hang off these two "
+                "numbers; when they disagree, at least one of them is "
+                "not the measurement"))
 
     # --- 4.3 Workload ---
     if w.get("batch_size") != 1:
