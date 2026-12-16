@@ -32,6 +32,17 @@ def test_both_images_ship_the_validator_and_schema():
         assert "COPY entrypoint.py /workspace/entrypoint.py" in text, name
 
 
+def test_dockerfiles_do_not_hard_code_the_non_root_uid():
+    """Ubuntu 24.04 ships a uid-1000 user (`ubuntu`); `useradd --uid 1000`
+    fails the image build with "UID 1000 is not unique". Let useradd pick a
+    free uid instead of hard-coding one."""
+    for name in ("Dockerfile", "Dockerfile.cpu"):
+        text = _read(name)
+        assert "USER ecocompute" in text, name
+        assert "useradd" in text, name
+        assert "--uid 1000" not in text, name
+
+
 def test_cuda_base_image_matches_the_cu13_lock():
     df = _read("Dockerfile")
     m = re.search(

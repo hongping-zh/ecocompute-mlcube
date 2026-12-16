@@ -24,7 +24,7 @@ COPY schema /workspace/schema
 COPY tools /workspace/tools
 
 # Non-root, matching the production image (see Dockerfile).
-RUN useradd --create-home --uid 1000 --user-group ecocompute \
+RUN useradd --create-home --user-group ecocompute \
  && mkdir -p /workspace/outputs \
  && chmod 0777 /workspace/outputs
 USER ecocompute

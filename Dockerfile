@@ -60,7 +60,9 @@ COPY quality /workspace/quality
 # The image runs as an unprivileged user. Runtime writable locations (outputs,
 # HF cache) are group-writable so an arbitrary `docker run --user UID:GID`
 # (what quickstart.sh always passes) keeps working regardless of the host uid.
-RUN useradd --create-home --uid 1000 --user-group ecocompute \
+# Let useradd pick the first free uid: Ubuntu 24.04 already ships `ubuntu` at
+# uid 1000, so forcing that uid fails the build ("UID 1000 is not unique").
+RUN useradd --create-home --user-group ecocompute \
  && mkdir -p /workspace/outputs /workspace/models/.hf \
  && chmod 0777 /workspace/outputs /workspace/models /workspace/models/.hf
 USER ecocompute
