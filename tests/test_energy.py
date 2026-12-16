@@ -58,6 +58,19 @@ def test_default_params_file_is_schema_valid(tmp_path):
     jsonschema.validate(report, SCHEMA)
 
 
+def test_omitted_params_b_is_written_back_from_the_model_name(tmp_path):
+    """4.5.1: the report must carry the model size actually used. When the
+    parameters file omits params_b, the entrypoint estimates it from the model
+    name for reference lookup and must record that same number, not null."""
+    params_file = tmp_path / "params.yaml"
+    params_file.write_text(
+        "model_name: Qwen/Qwen2.5-3B\nprecision: NF4\ngpu_arch: blackwell\n")
+    report = run_cli(tmp_path / "out", "--parameters_file", str(params_file))
+    jsonschema.validate(report, SCHEMA)
+    assert report["workload"]["params_b"] == 3.0
+    assert report["workload"]["model_name"] == "Qwen/Qwen2.5-3B"
+
+
 def test_cli_flags_flow_into_workload(tmp_path):
     report = run_cli(tmp_path, "--model", "bert-base-uncased",
                      "--batch_size", "32", "--precision", "NF4",
@@ -869,6 +882,19 @@ def test_matching_pins_report_no_comparability_caveat(monkeypatch):
     assert "comparability_note" not in sw
 
 
+def test_unreadable_reference_pins_are_not_a_match(monkeypatch):
+    """4.5.3: a measured report must record whether it used the published
+    pins. When no comparable pins can be read, silence is not a pass: the
+    verdict is false with a reason and a comparability caveat."""
+    monkeypatch.setattr(ecc, "reference_pins", lambda: {})
+    sw = ecc.collect_software()
+    assert sw["matches_reference_pins"] is False
+    assert sw["differs_from_reference_pins"]
+    assert sw["comparability_note"].strip()
+    # dataset-derived reports still make no pin claim of any kind
+    assert "matches_reference_pins" not in ecc.collect_software(compare_pins=False)
+
+
 def test_quantization_hint_is_quiet_for_fp16_and_explains_a_broken_backend():
     assert ecc._quantization_backend_hint("FP16") is None
     # No CUDA torch here, so the probe fails the same way a CUDA-line mismatch
@@ -1404,12 +1430,21 @@ def test_illustrative_example_is_conformant_except_for_its_source():
 
 def test_dry_run_records_the_workload_facts_but_not_an_arm_order(tmp_path):
     """The no-GPU path records the workload facts that are true of the
-    protocol it estimates (greedy decoding, generation window) but does NOT
-    record an arm order: no arms ran, and the validator flags exactly that."""
+    protocol it estimates (greedy decoding, generation window) and the
+    effective params_b, but does NOT record an arm order: no arms ran. The
+    validator holds it back on the single non-measured root cause (4.1.4)
+    rather than cascading measured-only requirements onto it."""
     report = run_cli(tmp_path, "--gpu_arch", "blackwell", "--params_b", "3")
     assert report["workload"]["decoding"] == "greedy"
+    assert report["workload"]["params_b"] == 3.0
     assert report["measurement"]["window"] == "generation"
     assert "arm_order" not in report["thermal"]
+    jsonschema.validate(report, SCHEMA)
+    sys.path.insert(0, str(REPO / "tools"))
+    import validate  # noqa: E402
+    verdict, viol, _ = validate.validate_report(report, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid"
+    assert len(viol) == 1 and "§4.1.4]" in viol[0], viol
 
 
 def test_build_thermal_block_amd_fallback():

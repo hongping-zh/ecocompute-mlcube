@@ -277,7 +277,19 @@ def collect_software(compare_pins=True):
         for name, pinned in compared.items()
         if versions.get(name) != pinned
     )
-    if compared:
+    if not compared:
+        # No usable reference pins (requirements.txt unreadable or carrying no
+        # comparable pins): absence of a baseline is not a match. Flag the run
+        # as not directly comparable and say why, so a measured report still
+        # records its comparability verdict (4.5.3).
+        software["matches_reference_pins"] = False
+        software["differs_from_reference_pins"] = [
+            "reference pins unavailable (no comparable pins found)"]
+        software["comparability_note"] = (
+            "The published reference pins could not be read, so this run "
+            "cannot be shown to match them; treat vs_fp16_energy_pct as not "
+            "directly comparable with image runs.")
+    else:
         software["reference_pins"] = compared
         software["matches_reference_pins"] = not differs
         if differs:
@@ -1855,6 +1867,10 @@ def run(args):
     p = load_params(args)
     os.makedirs(args.output_dir, exist_ok=True)
     resolve_arch(p)
+    # Record the effective model size: when params_b was omitted, the value
+    # used for reference lookup and model-size attribution is the model-name
+    # guess, and 4.5.1 requires the report to carry the positive number used.
+    p["params_b"] = _effective_params_b(p)
     amd_gpu = None if args.dry_run else probe_amd_gpu_name()
     if amd_gpu:
         # Never let the "blackwell" load_params() default (or an explicit NVIDIA

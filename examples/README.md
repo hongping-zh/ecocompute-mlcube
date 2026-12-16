@@ -18,9 +18,16 @@ Reproduce the no-GPU example:
 ```bash
 python3 entrypoint.py energy_estimate --dry_run \
     --parameters_file workspace/parameters/energy_params.yaml \
+    --gpu_arch blackwell \
     --output_dir workspace/outputs
 ```
 
+> The no-GPU example is schema 1.4 (`ecocompute-energy/1.4`) and records the
+> effective `workload.params_b` (1.1) alongside software versions. Under
+> `--profile v1.1-core` its only violation is the honest §4.1.4 one
+> (`results.basis` is interpolated, not measured): a non-measured report is
+> schema-valid at best, never protocol-conformant.
+>
 > The measured example is **synthetic** and exists only to document the output
 > format of a real on-GPU run. It is clearly flagged in `measurement_source` and
 > `results.note`; it is not a real measurement. On a real GPU host the

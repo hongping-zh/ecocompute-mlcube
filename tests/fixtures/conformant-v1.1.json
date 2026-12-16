@@ -27,6 +27,7 @@
   "iterations": 10,
   "warmup": 2,
   "window": "generation",
+  "window_note": "reported energy integrates the power sampler over the generation loop only - model load, quantization and warm-up excluded (protocol v1.1 4.4); idle power is not subtracted",
   "iterations_note": "Decode iterations within one run, not independent trials: a single report is n=1 however high this is."
  },
  "software": {

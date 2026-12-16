@@ -18,6 +18,15 @@ semantic checks also grade power/throughput consistency (4.7.9), thermal peak
 sanity (4.6.5), engine.model_format against workload.precision (4.3.2) and the
 quality block's arithmetic (4.5.5).
 
+Batch-0 tightening (post-r12): a non-measured report is schema-valid at best
+and v1.1-core reports only the provenance root cause (4.1.4) instead of
+cascading measured-only gaps; arithmetic over fields the report actually
+carries is still graded. A measured report must also record a non-empty
+measurement.window_note (4.4.2), a positive workload.params_b (4.5.1), and
+the software.matches_reference_pins verdict (4.5.3; false requires a non-empty
+differs_from_reference_pins and comparability_note). thermal.mode=steady with
+steady_state_reached=false is an honest report but adds a warning note (4.6.4).
+
 Three verdicts, deliberately distinct:
 
   schema-valid          passes energy.schema.json structure validation
@@ -284,6 +293,7 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
     basis = res.get("basis")
     src = r.get("measurement_source", "")
     precision = w.get("precision")
+    measured_claim = basis == "measured" or src == "direct-nvml"
 
     # --- 4.5.2 version floor: conformance is defined against 1.2+ ---
     if sv == "ecocompute-energy/1.0":
@@ -316,7 +326,6 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
             "direct-nvml)",
             "a report that fell back to dataset-derived values must name the "
             "fallback and is schema-valid at best, never protocol-conformant"))
-    measured_claim = basis == "measured" or src == "direct-nvml"
     if measured_claim:
         method = str(m.get("method") or "")
         if "nvml" not in method.lower():
@@ -325,11 +334,11 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                 "report MUST record NVML on-device GPU-package power sampling",
                 "any non-NVML method (TDP math, vendor tools, wall meter) "
                 "MUST NOT back a basis: measured claim"))
-    rate = m.get("sample_rate_hz")
-    if rate is not None and rate < 10:
-        v.append(Violation(
-            "1.2", f"sample_rate_hz is {rate!r}, below the 10 Hz minimum",
-            "the report MUST record the ACHIEVED rate, and it MUST be >= 10 Hz"))
+        rate = m.get("sample_rate_hz")
+        if rate is not None and rate < 10:
+            v.append(Violation(
+                "1.2", f"sample_rate_hz is {rate!r}, below the 10 Hz minimum",
+                "the report MUST record the ACHIEVED rate, and it MUST be >= 10 Hz"))
 
     # --- 4.2 Baseline: EVERY non-FP16 precision, not just NF4/INT8 ---
     if precision != "FP16" and measured_claim:
@@ -451,35 +460,53 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                 "not the measurement"))
 
     # --- 4.3 Workload ---
-    if w.get("batch_size") != 1:
-        v.append(Violation(
-            "3.1", f"batch_size is {w.get('batch_size')!r}, protocol core is batch 1",
-            "additional batch sizes are a 4.8 MAY and must be labelled "
-            "separately; they do not qualify for the v1.1-core profile"))
     tpr = m.get("tokens_per_run")
-    if tpr is None:
-        v.append(Violation(
-            "3.2", "tokens_per_run not recorded (protocol core is 256)",
-            "an unrecorded length cannot be verified; other token counts are a "
-            "4.8 MAY and must be labelled separately"))
-    elif tpr != 256:
-        v.append(Violation(
-            "3.2", f"tokens_per_run is {tpr!r}, protocol core is 256",
-            "other token counts are a 4.8 MAY and must be labelled separately"))
     it = m.get("iterations")
-    if it is None:
-        v.append(Violation(
-            "3.2", "decode iterations not recorded (protocol core is 10)",
-            "the iterations-to-aggregation rule (pooled ratio) presumes 10; an "
-            "unrecorded count cannot be verified"))
-    elif it != 10:
-        v.append(Violation(
-            "3.2", f"decode iterations is {it!r}, protocol core is 10",
-            "other counts are a 4.8 MAY and must be labelled separately"))
+    if measured_claim:
+        if w.get("batch_size") != 1:
+            v.append(Violation(
+                "3.1", f"batch_size is {w.get('batch_size')!r}, protocol core is batch 1",
+                "additional batch sizes are a 4.8 MAY and must be labelled "
+                "separately; they do not qualify for the v1.1-core profile"))
+        if tpr is None:
+            v.append(Violation(
+                "3.2", "tokens_per_run not recorded (protocol core is 256)",
+                "an unrecorded length cannot be verified; other token counts are a "
+                "4.8 MAY and must be labelled separately"))
+        elif tpr != 256:
+            v.append(Violation(
+                "3.2", f"tokens_per_run is {tpr!r}, protocol core is 256",
+                "other token counts are a 4.8 MAY and must be labelled separately"))
+        if it is None:
+            v.append(Violation(
+                "3.2", "decode iterations not recorded (protocol core is 10)",
+                "the iterations-to-aggregation rule (pooled ratio) presumes 10; an "
+                "unrecorded count cannot be verified"))
+        elif it != 10:
+            v.append(Violation(
+                "3.2", f"decode iterations is {it!r}, protocol core is 10",
+                "other counts are a 4.8 MAY and must be labelled separately"))
+        dec = w.get("decoding")
+        if dec is None:
+            v.append(Violation(
+                "3.2", "decoding strategy not recorded (protocol core is greedy)",
+                "record workload.decoding: greedy (do_sample=false); sampling "
+                "decoding is a 4.8 MAY and must be labelled separately"))
+        elif dec != "greedy":
+            v.append(Violation(
+                "3.2", f"workload.decoding is {dec!r}, protocol core is greedy "
+                "decoding", "sampling decoding is a 4.8 MAY, labelled separately"))
+        if m.get("warmup") is None or m.get("warmup") < 1:
+            v.append(Violation(
+                "3.4", "warm-up missing or zero",
+                "warm-up MUST precede measurement (excluded from the window by 4.4)"))
+        if w.get("context_length") is None:
+            v.append(Violation("3.3", "context_length not recorded"))
     # 4.3.2 arithmetic: the generation window produces
     # tokens_per_run x iterations tokens, and results.tokens_generated is
     # the aggregate of exactly those runs. A total that contradicts the
-    # recorded counts breaks every per-token number derived from it.
+    # recorded counts breaks every per-token number derived from it. Graded
+    # whenever the fields are present, whatever the basis label says.
     tg = res.get("tokens_generated")
     if isinstance(tpr, (int, float)) and not isinstance(tpr, bool) \
             and isinstance(it, (int, float)) and not isinstance(it, bool) \
@@ -490,22 +517,6 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
             f"x iterations {it!r} = {tpr * it!r}",
             "the headline aggregates the per-run decode counts; a total "
             "that contradicts them undoes the tokens-to-energy arithmetic"))
-    dec = w.get("decoding")
-    if dec is None:
-        v.append(Violation(
-            "3.2", "decoding strategy not recorded (protocol core is greedy)",
-            "record workload.decoding: greedy (do_sample=false); sampling "
-            "decoding is a 4.8 MAY and must be labelled separately"))
-    elif dec != "greedy":
-        v.append(Violation(
-            "3.2", f"workload.decoding is {dec!r}, protocol core is greedy "
-            "decoding", "sampling decoding is a 4.8 MAY, labelled separately"))
-    if m.get("warmup") is None or m.get("warmup") < 1:
-        v.append(Violation(
-            "3.4", "warm-up missing or zero",
-            "warm-up MUST precede measurement (excluded from the window by 4.4)"))
-    if w.get("context_length") is None:
-        v.append(Violation("3.3", "context_length not recorded"))
 
     # --- 4.3 Engine identity (schema 1.3-r6): no relabelling ---
     # NF4/INT8 mean bitsandbytes quantization in the transformers reference
@@ -555,35 +566,83 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                 "record the honest artifact in engine.model_format"))
 
     # --- 4.4 Measurement window ---
-    win = m.get("window")
-    if win is None:
-        v.append(Violation(
-            "4.1", "measurement window not stated (protocol core is the "
-            "generation window)",
-            "the window definition MUST travel with every energy claim (4.4.2); "
-            "record measurement.window: generation"))
-    elif win != "generation":
-        v.append(Violation(
-            "4.1", f"measurement.window is {win!r}; protocol core is the "
-            "generation window (model load, quantization and warm-up excluded)"))
+    if measured_claim:
+        win = m.get("window")
+        if win is None:
+            v.append(Violation(
+                "4.1", "measurement window not stated (protocol core is the "
+                "generation window)",
+                "the window definition MUST travel with every energy claim (4.4.2); "
+                "record measurement.window: generation"))
+        elif win != "generation":
+            v.append(Violation(
+                "4.1", f"measurement.window is {win!r}; protocol core is the "
+                "generation window (model load, quantization and warm-up excluded)"))
+        wn = m.get("window_note")
+        if not isinstance(wn, str) or not wn.strip():
+            v.append(Violation(
+                "4.2", "measurement.window_note missing on a measured report",
+                "4.4.2: the window definition MUST travel with every energy "
+                "claim; record measurement.window_note"))
 
     # --- 4.5 Report contents ---
-    pkgs = sw.get("packages", {}) or {}
-    missing_pkg = [p for p in ("torch", "transformers", "bitsandbytes") if not pkgs.get(p)]
-    if not sw:
-        v.append(Violation(
-            "5.1", "software block missing",
-            "the full version set actually used MUST be recorded"))
-    else:
-        if not sw.get("python"):
-            v.append(Violation("5.1", "software.python missing"))
-        if missing_pkg:
+    pb = w.get("params_b")
+    if measured_claim:
+        if not _is_pos(pb):
             v.append(Violation(
-                "5.1", f"software.packages missing: {', '.join(missing_pkg)}",
-                "quantization kernels change between releases; two reports are "
-                "only comparable when these agree"))
-        if not sw.get("nvidia_driver"):
-            v.append(Violation("5.1", "software.nvidia_driver missing"))
+                "5.1", f"workload.params_b is {pb!r} on a measured report",
+                "4.5.1: a measured report MUST identify the model's parameter "
+                "count (params_b) as a positive number; null, zero or negative "
+                "breaks model-size attribution"))
+    elif pb is not None and not _is_pos(pb):
+        v.append(Violation(
+            "5.1", f"workload.params_b is {pb!r}",
+            "when recorded, params_b must be a positive number (or null when "
+            "the model size is not declared)"))
+    pkgs = sw.get("packages", {}) or {}
+    missing_pkg = [p for p in ("torch", "transformers", "bitsandbytes")
+                   if not pkgs.get(p)]
+    if measured_claim:
+        if not sw:
+            v.append(Violation(
+                "5.1", "software block missing",
+                "the full version set actually used MUST be recorded"))
+        else:
+            if not sw.get("python"):
+                v.append(Violation("5.1", "software.python missing"))
+            if missing_pkg:
+                v.append(Violation(
+                    "5.1", f"software.packages missing: {', '.join(missing_pkg)}",
+                    "quantization kernels change between releases; two reports are "
+                    "only comparable when these agree"))
+            if not sw.get("nvidia_driver"):
+                v.append(Violation("5.1", "software.nvidia_driver missing"))
+        if sw:
+            mrp = sw.get("matches_reference_pins")
+            if not isinstance(mrp, bool):
+                v.append(Violation(
+                    "5.3", "software.matches_reference_pins missing on a "
+                    "measured report",
+                    "4.5.3: a measured report MUST record whether its stack "
+                    "matches the reference pins; a non-pin stack must be "
+                    "flagged as not directly comparable"))
+            elif mrp is False:
+                diffs = sw.get("differs_from_reference_pins")
+                if not (isinstance(diffs, list) and diffs and all(
+                        isinstance(x, str) and x.strip() for x in diffs)):
+                    v.append(Violation(
+                        "5.3", "software.matches_reference_pins is false but "
+                        "differs_from_reference_pins is empty or missing",
+                        "4.5.3: list the packages that differ from the "
+                        "published reference pins"))
+                note = sw.get("comparability_note")
+                if not isinstance(note, str) or not note.strip():
+                    v.append(Violation(
+                        "5.3", "software.matches_reference_pins is false but "
+                        "comparability_note is missing or empty",
+                        "4.5.3: a non-pin stack MUST carry a comparability "
+                        "caveat so its vs_fp16 result is not read as directly "
+                        "comparable"))
     if sw.get("differs_from_reference_pins") and sw.get("matches_reference_pins") is not False:
         v.append(Violation(
             "5.3", "differs_from_reference_pins is non-empty but "
@@ -732,10 +791,11 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
 
     # --- 4.6 Thermal state ---
     if th is None:
-        v.append(Violation(
-            "6.1", "thermal block missing",
-            "the report MUST record the thermal block (warm-up count, "
-            "temperatures at start/steady/end/peak)"))
+        if measured_claim:
+            v.append(Violation(
+                "6.1", "thermal block missing",
+                "the report MUST record the thermal block (warm-up count, "
+                "temperatures at start/steady/end/peak)"))
     else:
         if th.get("mode") not in ("cold", "steady"):
             v.append(Violation("6.3", f"thermal.mode is {th.get('mode')!r}, "
@@ -760,120 +820,121 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                         "the peak is the maximum temperature observed "
                         "during the arm and cannot be lower than its start, "
                         "steady or end reading"))
-        if th.get("basis") == "measured":
-            # 4.6.1: warm-up count + temperatures at start/end/peak are
-            # unconditionally required; the steady temperature is excused
-            # only by the honest steady_state_reached: false (4.6.4).
-            for f in ("warmup_runs", "cooldown_s", "temperature_start_c",
-                      "temperature_end_c", "temperature_peak_c"):
-                if th.get(f) is None:
+        if measured_claim:
+            if th.get("basis") == "measured":
+                # 4.6.1: warm-up count + temperatures at start/end/peak are
+                # unconditionally required; the steady temperature is excused
+                # only by the honest steady_state_reached: false (4.6.4).
+                for f in ("warmup_runs", "cooldown_s", "temperature_start_c",
+                          "temperature_end_c", "temperature_peak_c"):
+                    if th.get(f) is None:
+                        v.append(Violation(
+                            "6.1", f"thermal.{f} missing (thermal.basis: measured "
+                            "MUST record it)",
+                            "4.6.1: warm-up count, cooldown and start/end/peak "
+                            "temperatures MUST be recorded"))
+                if th.get("temperature_steady_c") is None and th.get("steady_state_reached") is not False:
                     v.append(Violation(
-                        "6.1", f"thermal.{f} missing (thermal.basis: measured "
-                        "MUST record it)",
-                        "4.6.1: warm-up count, cooldown and start/end/peak "
-                        "temperatures MUST be recorded"))
-            if th.get("temperature_steady_c") is None and th.get("steady_state_reached") is not False:
+                        "6.1", "thermal.temperature_steady_c missing without the "
+                        "honest steady_state_reached: false marker",
+                        "either record the steady temperature, or declare the arm "
+                        "never settled (4.6.4)"))
+            # 4.6.2 arm order: randomised/counterbalanced, or a disclosed deviation
+            ao = th.get("arm_order")
+            if ao is None:
                 v.append(Violation(
-                    "6.1", "thermal.temperature_steady_c missing without the "
-                    "honest steady_state_reached: false marker",
-                    "either record the steady temperature, or declare the arm "
-                    "never settled (4.6.4)"))
-        # 4.6.2 arm order: randomised/counterbalanced, or a disclosed deviation
-        ao = th.get("arm_order")
-        if ao is None:
-            v.append(Violation(
-                "6.2", "arm order not recorded",
-                "MUST be randomised or counterbalanced; a fixed order is a "
-                "deviation that MUST be disclosed - record thermal.arm_order"))
-        elif ao in ("randomized", "counterbalanced"):
-            if th.get("basis") == "measured" and not str(th.get("note") or "").strip():
-                v.append(Violation(
-                    "6.2", "randomized arm order recorded without the session "
-                    "note (seed/sequence)",
-                    "4.6.2's randomization is replayable only when the seed "
-                    "and the order it produced travel with the report - "
-                    "record them in thermal.note"))
-        elif isinstance(ao, str) and ao.lower().startswith("fixed"):
-            if not str(th.get("note") or "").strip():
-                v.append(Violation(
-                    "6.2", "fixed arm order recorded but the deviation is not "
-                    "disclosed (thermal.note is empty)",
-                    "a fixed order is a deviation that MUST be disclosed"))
-        else:
-            v.append(Violation(
-                "6.2", f"thermal.arm_order is {ao!r}",
-                "allowed: randomized, counterbalanced, or a fixed-order "
-                "disclosure such as 'fixed (deviation disclosed in note)'"))
-        # 4.6.2 enforced cooldown: on the default randomized path the report
-        # MUST record that the wait ran and whether the card actually returned
-        # to idle. (Pre-r9 reports ran a fixed order and predate the
-        # cooldown_converged field; they are graded on the fixed-order
-        # deviation instead.) cooldown_s may be 0 when the card was already
-        # at its idle reference; false convergence is a real failure of the
-        # arm separation, not a hidden footnote. An explicit null is the
-        # schema's "no enforced wait ran" state (no idle reference to converge
-        # to, or cooldown disabled): not a timeout, but it MUST be disclosed
-        # in the note - an absent field is still not recorded.
-        if th.get("basis") == "measured" and ao in ("randomized", "counterbalanced"):
-            cs = th.get("cooldown_s")
-            if cs is None:
-                v.append(Violation(
-                    "6.2", "thermal.cooldown_s not recorded on a measured arm",
-                    "4.6.2: record the enforced cooldown's actual wait"))
-            elif not (isinstance(cs, (int, float)) and not isinstance(cs, bool)
-                      and cs >= 0):
-                v.append(Violation(
-                    "6.2", f"thermal.cooldown_s is {cs!r}",
-                    "seconds waited must be a non-negative number"))
-            if "cooldown_converged" not in th:
-                v.append(Violation(
-                    "6.2", "thermal.cooldown_converged not recorded on a "
-                    "randomized measured arm",
-                    "4.6.2: whether the card returned to its idle reference "
-                    "MUST be recorded (false is honest, absent is not)"))
+                    "6.2", "arm order not recorded",
+                    "MUST be randomised or counterbalanced; a fixed order is a "
+                    "deviation that MUST be disclosed - record thermal.arm_order"))
+            elif ao in ("randomized", "counterbalanced"):
+                if th.get("basis") == "measured" and not str(th.get("note") or "").strip():
+                    v.append(Violation(
+                        "6.2", "randomized arm order recorded without the session "
+                        "note (seed/sequence)",
+                        "4.6.2's randomization is replayable only when the seed "
+                        "and the order it produced travel with the report - "
+                        "record them in thermal.note"))
+            elif isinstance(ao, str) and ao.lower().startswith("fixed"):
+                if not str(th.get("note") or "").strip():
+                    v.append(Violation(
+                        "6.2", "fixed arm order recorded but the deviation is not "
+                        "disclosed (thermal.note is empty)",
+                        "a fixed order is a deviation that MUST be disclosed"))
             else:
-                cc = th.get("cooldown_converged")
-                if cc is False:
+                v.append(Violation(
+                    "6.2", f"thermal.arm_order is {ao!r}",
+                    "allowed: randomized, counterbalanced, or a fixed-order "
+                    "disclosure such as 'fixed (deviation disclosed in note)'"))
+            # 4.6.2 enforced cooldown: on the default randomized path the report
+            # MUST record that the wait ran and whether the card actually returned
+            # to idle. (Pre-r9 reports ran a fixed order and predate the
+            # cooldown_converged field; they are graded on the fixed-order
+            # deviation instead.) cooldown_s may be 0 when the card was already
+            # at its idle reference; false convergence is a real failure of the
+            # arm separation, not a hidden footnote. An explicit null is the
+            # schema's "no enforced wait ran" state (no idle reference to converge
+            # to, or cooldown disabled): not a timeout, but it MUST be disclosed
+            # in the note - an absent field is still not recorded.
+            if th.get("basis") == "measured" and ao in ("randomized", "counterbalanced"):
+                cs = th.get("cooldown_s")
+                if cs is None:
                     v.append(Violation(
-                        "6.2", "thermal.cooldown_converged is false: the enforced "
-                        "cooldown timed out",
-                        "the arm began before the card returned to idle; the "
-                        "4.6.2 separation did not complete - cool the card and "
-                        "re-run (raise --cooldown_max_s if needed)"))
-                elif cc is None:
-                    if (isinstance(cs, (int, float)) and not isinstance(cs, bool)
-                            and cs > 0):
+                        "6.2", "thermal.cooldown_s not recorded on a measured arm",
+                        "4.6.2: record the enforced cooldown's actual wait"))
+                elif not (isinstance(cs, (int, float)) and not isinstance(cs, bool)
+                          and cs >= 0):
+                    v.append(Violation(
+                        "6.2", f"thermal.cooldown_s is {cs!r}",
+                        "seconds waited must be a non-negative number"))
+                if "cooldown_converged" not in th:
+                    v.append(Violation(
+                        "6.2", "thermal.cooldown_converged not recorded on a "
+                        "randomized measured arm",
+                        "4.6.2: whether the card returned to its idle reference "
+                        "MUST be recorded (false is honest, absent is not)"))
+                else:
+                    cc = th.get("cooldown_converged")
+                    if cc is False:
                         v.append(Violation(
-                            "6.2", f"thermal.cooldown_converged is null but "
-                            f"cooldown_s is {cs}: a wait ran without a recorded "
-                            "outcome",
-                            "null is for a cooldown that did not run (cooldown_s: "
-                            "0); a wait that ran records true (reached idle) or "
-                            "false (timed out)"))
-                    elif "cooldown" not in str(th.get("note") or "").lower():
-                        v.append(Violation(
-                            "6.2", "thermal.cooldown_converged is null (no "
-                            "enforced cooldown ran) and thermal.note does not "
-                            "disclose it",
-                            "4.6.2: a cooldown that did not run is a deviation "
-                            "that MUST be disclosed in thermal.note"))
-        # The baseline arm's cooldown is optional (schema 1.3-r10); when
-        # present, false (a timed-out wait) or a negative wait is graded like
-        # the primary arm's.
-        fcs = res.get("fp16_cooldown_s")
-        if fcs is not None and not (isinstance(fcs, (int, float))
-                                    and not isinstance(fcs, bool) and fcs >= 0):
-            v.append(Violation(
-                "6.2", f"results.fp16_cooldown_s is {fcs!r}",
-                "the baseline arm's wait must be a non-negative number"))
-        fcc = res.get("fp16_cooldown_converged")
-        if fcc is False:
-            v.append(Violation(
-                "6.2", "results.fp16_cooldown_converged is false: the "
-                "baseline arm's enforced cooldown timed out",
-                "the FP16 baseline began before the card returned to idle; "
-                "the 4.6.2 separation did not complete - cool the card and "
-                "re-run (raise --cooldown_max_s if needed)"))
+                            "6.2", "thermal.cooldown_converged is false: the enforced "
+                            "cooldown timed out",
+                            "the arm began before the card returned to idle; the "
+                            "4.6.2 separation did not complete - cool the card and "
+                            "re-run (raise --cooldown_max_s if needed)"))
+                    elif cc is None:
+                        if (isinstance(cs, (int, float)) and not isinstance(cs, bool)
+                                and cs > 0):
+                            v.append(Violation(
+                                "6.2", f"thermal.cooldown_converged is null but "
+                                f"cooldown_s is {cs}: a wait ran without a recorded "
+                                "outcome",
+                                "null is for a cooldown that did not run (cooldown_s: "
+                                "0); a wait that ran records true (reached idle) or "
+                                "false (timed out)"))
+                        elif "cooldown" not in str(th.get("note") or "").lower():
+                            v.append(Violation(
+                                "6.2", "thermal.cooldown_converged is null (no "
+                                "enforced cooldown ran) and thermal.note does not "
+                                "disclose it",
+                                "4.6.2: a cooldown that did not run is a deviation "
+                                "that MUST be disclosed in thermal.note"))
+            # The baseline arm's cooldown is optional (schema 1.3-r10); when
+            # present, false (a timed-out wait) or a negative wait is graded like
+            # the primary arm's.
+            fcs = res.get("fp16_cooldown_s")
+            if fcs is not None and not (isinstance(fcs, (int, float))
+                                        and not isinstance(fcs, bool) and fcs >= 0):
+                v.append(Violation(
+                    "6.2", f"results.fp16_cooldown_s is {fcs!r}",
+                    "the baseline arm's wait must be a non-negative number"))
+            fcc = res.get("fp16_cooldown_converged")
+            if fcc is False:
+                v.append(Violation(
+                    "6.2", "results.fp16_cooldown_converged is false: the "
+                    "baseline arm's enforced cooldown timed out",
+                    "the FP16 baseline began before the card returned to idle; "
+                    "the 4.6.2 separation did not complete - cool the card and "
+                    "re-run (raise --cooldown_max_s if needed)"))
         # honest failure states are VALID: steady_state_reached=false and
         # basis=unavailable pass - only fabrication fails.
 
@@ -1248,6 +1309,26 @@ def _parse_trace_rows(raw: bytes):
     return rows if header_seen else None
 
 
+def check_protocol_warnings(r: dict) -> list[str]:
+    """Advisory notes that do not change the verdict.
+
+    An honest report can still deserve a warning: thermal.mode=steady with
+    steady_state_reached=false declares a thermal mode the run did not verify
+    (protocol 4.6.4). It stays protocol-conformant so the honest record is not
+    punished, but the steady-mode comparison is unsupported.
+    """
+    notes: list[str] = []
+    th = r.get("thermal")
+    if (isinstance(th, dict) and th.get("mode") == "steady"
+            and th.get("steady_state_reached") is False):
+        notes.append(
+            "thermal.mode is 'steady' but steady_state_reached is false: the "
+            "arm did not reach steady state (protocol 4.6.4); the report is "
+            "honest, but a steady-mode comparison rests on a state this run "
+            "did not verify")
+    return notes
+
+
 def check_dataset_eligible(r: dict, report_dir: Path | None = None) -> list[Violation]:
     """Extras beyond protocol conformance for a report to be poolable into a
     dataset release. Some level-C criteria (n >= 2 sessions, review, cross-card
@@ -1372,6 +1453,7 @@ def validate_report(report: dict, schema: dict, profile: str,
     if err:
         return "schema-invalid", [err], notes
     viol = check_protocol_v11_core(report, report_dir)
+    notes.extend(check_protocol_warnings(report))
     if viol:
         return "schema-valid", [_fmt(x) for x in viol], notes
     if profile == "v1.1-core":

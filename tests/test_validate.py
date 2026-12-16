@@ -8,11 +8,12 @@ The three verdicts must stay distinct:
 
 Fixtures:
   re-measured-4090-nf4.json   the real 2026-09-25 trial-A report (schema-valid;
-                              three honest gaps: no thermal block, no window
-                              statement, no decoding strategy)
+                              honest gaps: no thermal block, no window statement,
+                              no window note, no decoding strategy, no L0 sidecars)
   conformant-v1.1.json        the same report + thermal block + window/decoding/
                               arm-order records, fully conformant
-  energy.no-gpu.json          the no-GPU estimate path (several violations)
+  energy.no-gpu.json          the no-GPU estimate path (schema-valid; only the
+                              non-measured root-cause violation, 4.1.4)
 """
 import copy
 import json
@@ -33,20 +34,20 @@ def load(name):
 
 def test_real_retest_report_is_schema_valid_but_not_conformant():
     """The 2026-09-25 two-card re-test report: structure fine, but it records
-    no thermal block, no window statement, no decoding strategy, and (schema
-    1.4 / r12) no full-L0 measure_window sidecar for either arm. The validator
-    must say exactly this - not wave it through."""
+    no thermal block, no window statement, no window note, no decoding
+    strategy, and (schema 1.4 / r12) no full-L0 measure_window sidecar for
+    either arm. The validator must say exactly this - not wave it through."""
     verdict, viol, _ = validate.validate_report(
         load("re-measured-4090-nf4.json"), SCHEMA, "v1.1-core")
     assert verdict == "schema-valid"
     joined = "\n".join(viol)
     for frag in ("thermal block missing", "window not stated",
-                 "decoding strategy not recorded",
+                 "window_note missing", "decoding strategy not recorded",
                  "no verifiable L0 measure-window sidecar for role 'primary'",
                  "no verifiable L0 measure-window sidecar for role "
                  "'fp16_baseline'"):
         assert frag in joined, joined
-    assert len(viol) == 5, joined
+    assert len(viol) == 6, joined
 
 
 def test_conformant_fixture_passes_core():
@@ -65,20 +66,139 @@ def test_conformant_fixture_is_dataset_eligible():
     assert any("DATASET level" in n for n in notes)
 
 
-def test_no_gpu_report_flags_each_gap():
+def test_no_gpu_report_flags_only_the_non_measured_root_cause():
+    """D1: a schema-valid non-measured report is held back by the provenance
+    root cause (4.1.4) alone. Measured-only gaps (software contents, thermal,
+    arm order, warm-up) must not cascade on top of it."""
     verdict, viol, _ = validate.validate_report(
         json.loads((REPO / "examples" / "energy.no-gpu.json").read_text()),
         SCHEMA, "v1.1-core")
     assert verdict == "schema-valid"
     joined = "\n".join(viol)
-    # the example now carries an honest thermal block (basis: unavailable),
-    # so the gap flagged there is the missing arm order, not a missing block
+    assert len(viol) == 1, joined
+    assert "§4.1.4]" in viol[0], joined
+    assert "protocol conformance requires a measured report" in viol[0], joined
     for frag in ("warm-up", "software block missing", "arm order not recorded"):
-        assert frag in joined
-    # the fallback carries no total/tokens, so the chain-required-field checks
-    # must not fire on it; it is held back by the measured-only boundary
-    assert not any("4.7.7" in v for v in viol), joined
-    assert any("§4.1.4]" in v for v in viol), joined
+        assert frag not in joined, joined
+
+
+def test_measured_report_requires_a_window_note():
+    for mutate in (
+            lambda m: m.pop("window_note"),
+            lambda m: m.__setitem__("window_note", ""),
+            lambda m: m.__setitem__("window_note", "   ")):
+        d = load("conformant-v1.1.json")
+        mutate(d["measurement"])
+        verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+        assert verdict == "schema-valid", viol
+        joined = "\n".join(viol)
+        assert "§4.4.2]" in joined and "window_note missing" in joined, joined
+
+
+def test_non_measured_report_skips_measured_only_requirements():
+    """D1: non-measured reports stay schema-valid and report only 4.1.4 even
+    when every measured-only block is absent or empty. Arithmetic over the
+    fields they do carry is still graded."""
+    d = load("conformant-v1.1.json")
+    d["results"]["basis"] = "interpolated"
+    d["measurement_source"] = "ecocompute-dataset (no local GPU)"
+    d["measurement"]["window"] = "whole-process"
+    del d["measurement"]["window_note"]
+    # protocol-core values that differ from 256/10/10 Hz/warm-up, while the
+    # tokens_generated arithmetic still closes (128 x 20 = 2560)
+    d["measurement"]["tokens_per_run"] = 128
+    d["measurement"]["iterations"] = 20
+    d["measurement"]["warmup"] = 0
+    d["measurement"]["sample_rate_hz"] = 1
+    del d["thermal"]
+    d["software"] = {}
+    d["workload"]["params_b"] = None
+    d["workload"].pop("decoding", None)
+    verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", (verdict, viol)
+    assert len(viol) == 1, viol
+    assert "§4.1.4]" in viol[0] and "protocol conformance requires" in viol[0], viol
+
+    # present-field arithmetic is not label-gated: a contradictory chain
+    # still fails on a non-measured report
+    d2 = load("conformant-v1.1.json")
+    d2["results"]["basis"] = "interpolated"
+    d2["measurement_source"] = "ecocompute-dataset (no local GPU)"
+    d2["results"]["total_energy_joules"] = 123.0
+    _, viol2, _ = validate.validate_report(d2, SCHEMA, "v1.1-core")
+    assert any("§4.7.7]" in v and "does not round to" in v for v in viol2), viol2
+
+
+def test_measured_report_requires_positive_params_b():
+    for value in (None, 0, -3.0):
+        d = load("conformant-v1.1.json")
+        d["workload"]["params_b"] = value
+        verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+        assert verdict == "schema-valid", (value, viol)
+        assert any("§4.5.1]" in v and "params_b" in v for v in viol), (value, viol)
+    # non-measured: null is allowed; a recorded non-positive value is flagged
+    d = load("conformant-v1.1.json")
+    d["results"]["basis"] = "interpolated"
+    d["measurement_source"] = "ecocompute-dataset (no local GPU)"
+    d["workload"]["params_b"] = None
+    _, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert not any("params_b" in v for v in viol), viol
+    d["workload"]["params_b"] = 0
+    _, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert any("§4.5.1]" in v and "params_b" in v for v in viol), viol
+
+
+def test_measured_report_must_record_the_pin_comparison_verdict():
+    d = load("conformant-v1.1.json")
+    d["software"].pop("matches_reference_pins")
+    d["software"].pop("differs_from_reference_pins")
+    d["software"].pop("comparability_note")
+    verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("§4.5.3]" in v and "matches_reference_pins missing" in v
+               for v in viol), viol
+
+    # matches: false must explain itself with differences and a caveat
+    d = load("conformant-v1.1.json")
+    d["software"]["differs_from_reference_pins"] = []
+    _, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert any("§4.5.3]" in v and "differs_from_reference_pins is empty or missing"
+               in v for v in viol), viol
+
+    d = load("conformant-v1.1.json")
+    d["software"].pop("differs_from_reference_pins")
+    _, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert any("§4.5.3]" in v and "differs_from_reference_pins is empty or missing"
+               in v for v in viol), viol
+
+    d = load("conformant-v1.1.json")
+    d["software"].pop("comparability_note")
+    _, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert any("§4.5.3]" in v and "comparability_note is missing or empty"
+               in v for v in viol), viol
+
+    d = load("conformant-v1.1.json")
+    d["software"]["comparability_note"] = "   "
+    _, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert any("§4.5.3]" in v and "comparability_note is missing or empty"
+               in v for v in viol), viol
+
+
+def test_steady_mode_without_steady_state_warns_but_stays_conformant():
+    d = load("conformant-v1.1.json")
+    d["thermal"]["mode"] = "steady"
+    d["thermal"]["steady_state_reached"] = False
+    verdict, viol, notes = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+    assert any("steady_state_reached is false" in n and "4.6.4" in n
+               for n in notes), notes
+
+    d = load("conformant-v1.1.json")
+    d["thermal"]["mode"] = "cold"
+    d["thermal"]["steady_state_reached"] = False
+    verdict, viol, notes = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+    assert notes == [], notes
 
 
 def test_schema_invalid_report_fails_first():

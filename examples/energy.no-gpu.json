@@ -1,35 +1,41 @@
 {
-  "schema_version": "ecocompute-energy/1.0",
+  "schema_version": "ecocompute-energy/1.4",
   "benchmark": "ecocompute-energy-methodology",
   "follows_mlcommons_energy_reporting_conventions": true,
   "certified_benchmark_result": false,
   "scenario": "SingleStream",
   "scenario_note": "Nominal label derived from batch size (1 -> SingleStream, else Offline). This is NOT enforced by MLPerf LoadGen: the container runs its own warmup/iterations loop and does not apply LoadGen timing constraints, so results are a supplemental energy methodology, not a certified benchmark.",
-  "timestamp_utc": "2026-07-16T01:50:50.487816Z",
+  "timestamp_utc": "2026-12-16T04:30:05.917264Z",
   "system_under_test": {
     "gpu": "RTX 5090",
     "gpu_arch": "blackwell",
     "accelerator_count": 1,
-    "host": "Linux-5.15.200-x86_64-with-glibc2.35"
+    "host": "Linux-5.10.134-18.0.13.lifsea8.x86_64-x86_64-with-glibc2.35"
   },
   "workload": {
     "model_name": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
     "params_b": 1.1,
     "precision": "NF4",
     "batch_size": 1,
+    "decoding": "greedy",
     "context_length": 2048
   },
   "measurement": {
     "method": "reference estimate from published dataset (no on-device measurement)",
-    "sample_rate_hz": 10,
+    "sample_rate_hz": 10.0,
+    "window": "generation",
+    "window_note": "reported energy integrates the power sampler over the generation loop only - model load, quantization and warm-up excluded (protocol v1.1 4.4); idle power is not subtracted",
     "tokens_per_run": 256,
-    "iterations": 10
+    "iterations": 10,
+    "warmup": 2,
+    "iterations_note": "Decode iterations within one run, not independent trials: a single report is n=1 however high this is."
   },
   "thermal": {
     "mode": "cold",
     "basis": "unavailable",
     "warmup_runs": 2,
     "cooldown_s": null,
+    "cooldown_converged": null,
     "temperature_start_c": null,
     "temperature_steady_c": null,
     "temperature_end_c": null,
@@ -37,11 +43,16 @@
     "steady_state_reached": null,
     "note": "no on-device measurement was performed (dry run or measurement failed)"
   },
+  "software": {
+    "python": "3.12.16",
+    "packages": {}
+  },
   "provenance": {
     "tool": "https://quantenergy.tech",
     "dataset_doi": "10.5281/zenodo.24709376",
     "reference_values_doi": "10.5281/zenodo.19647290",
     "rtx4090_deep_dive_doi": "10.5281/zenodo.22037483",
+    "rtx5090_deep_dive_doi": "10.5281/zenodo.22855133",
     "paper_ssrn": "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=6854700",
     "code": "https://github.com/hongping-zh/ecocompute-ai",
     "code_commit": "unavailable",
