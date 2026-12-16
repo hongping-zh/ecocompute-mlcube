@@ -30,6 +30,7 @@ def test_both_images_ship_the_validator_and_schema():
         assert "COPY tools /workspace/tools" in text, name
         assert "COPY schema /workspace/schema" in text, name
         assert "COPY entrypoint.py /workspace/entrypoint.py" in text, name
+        assert "COPY pin_matrix.json /workspace/pin_matrix.json" in text, name
 
 
 def test_dockerfiles_do_not_hard_code_the_non_root_uid():

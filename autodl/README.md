@@ -153,10 +153,15 @@ FP16 的大模型如果 OOM，脚本会跳过该配置继续跑；NF4/INT8 通�
   支持功率读取的。
 - **系统盘写满**：所有大文件都应落在 `/root/autodl-tmp`。脚本默认已经这么配置；
   只要仓库也 clone 在数据盘即可。
-- **想固定依赖版本**：本目录为了在 AutoDL 上稳定运行，用的是较宽松的版本约束而不是
-  仓库根目录 `requirements.lock.txt` 里那份（那份是给 CUDA Docker 镜像的）。要严格
-  复现论文构建，请用根目录的 `Dockerfile` + `requirements.lock.txt`（但 AutoDL 实例
-  本身是容器，通常不方便再跑 Docker，所以这里走的是原生 venv 路径）。
+- **想固定依赖版本**：本目录为了在 AutoDL 上稳定运行，会按宿主机实际的 torch/CUDA
+  从仓库根目录 `pin_matrix.json` 选档：CUDA 13.0 参考档 `cu13-reference`
+  （`requirements.txt` / `requirements.lock.txt`，即 Docker 镜像栈），以及 torch
+  2.7.x + CUDA 12.6 的原生兼容档 `torch2.7-cu126`（`requirements-cu126.txt`，
+  bitsandbytes 0.46.0；其余 pin 与参考档一致，报告仍会带
+  `software.differs_from_reference_pins`）。矩阵外的宿主继续走参考 pin 减 torch，
+  再由 bitsandbytes 预检修复。要严格复现论文构建，请用根目录的 `Dockerfile` +
+  `requirements.lock.txt`（但 AutoDL 实例本身是容器，通常不方便再跑 Docker，所以
+  这里走的是原生 venv 路径）。
 
 ---
 

@@ -103,16 +103,39 @@ fi
 
 echo
 echo "=== [4/5] Runtime deps ==================================================="
-# Use the same pins as the published image (requirements.txt) minus torch, which
-# has to match the host driver: bitsandbytes' NF4/INT8 kernels change between
-# releases, so an unpinned install here would make results from this path and
-# from the image not comparable. Fall back to ranges if the pins cannot resolve
-# against the host's torch.
+# Use the pins of the matching pin-matrix tier (reference image requirements.txt,
+# or a documented compatibility tier such as requirements-cu126.txt) minus torch,
+# which has to match the host driver: bitsandbytes' NF4/INT8 kernels change
+# between releases, so an unpinned install here would make results from this
+# path and from the image not comparable. Fall back to ranges if the pins cannot
+# resolve against the host's torch.
 EXTRAS=("hf_transfer>=0.1.6" "huggingface_hub[cli]>=0.24")
 REQ="$REPO_DIR/requirements.txt"
 PINNED="$TMPDIR/requirements.no-torch.txt"
 PINS_OK=0
-if [ -f "$REQ" ] && grep -v '^[[:space:]]*#' "$REQ" | grep -v '^torch==' > "$PINNED"; then
+TORCH_VERSION="$(python -c 'import torch; print(torch.__version__)' 2>/dev/null || true)"
+TORCH_CU="$(python -c 'import torch; print(torch.version.cuda or "cpu")' 2>/dev/null || true)"
+
+# Pick the pin-matrix tier matching the host's actual torch/CUDA build. The
+# reference tier is the published image stack; torch 2.7.x + CUDA 12.6 is the
+# documented native tier with bitsandbytes 0.46.0 (issue #52), installed
+# directly instead of letting a reference bitsandbytes fail its preflight.
+PIN_TIER=""
+if [ -f "$REPO_DIR/tools/pin_matrix.py" ] && [ -n "$TORCH_VERSION" ] && [ -n "$TORCH_CU" ]; then
+  PIN_TIER="$(python "$REPO_DIR/tools/pin_matrix.py" select \
+    --torch-version "$TORCH_VERSION" --torch-cuda "$TORCH_CU" 2>/dev/null || true)"
+fi
+if [ -n "$PIN_TIER" ]; then
+  echo "[setup] host torch $TORCH_VERSION / CUDA $TORCH_CU matches pin-matrix tier '$PIN_TIER'"
+  python "$REPO_DIR/tools/pin_matrix.py" pins --tier "$PIN_TIER" --without-torch > "$PINNED"
+  if [ "$PIN_TIER" != "cu13-reference" ]; then
+    echo "[setup] documented compatibility stack, not the image reference stack:"
+    echo "[setup] reports will carry software.differs_from_reference_pins, so vs_fp16 is not directly comparable with image runs"
+  fi
+elif [ -f "$REQ" ] && grep -v '^[[:space:]]*#' "$REQ" | grep -v '^torch==' > "$PINNED"; then
+  echo "[setup] host torch $TORCH_VERSION / CUDA $TORCH_CU is not in the pin matrix; trying the reference pins minus torch"
+fi
+if [ -s "$PINNED" ]; then
   if python -m pip install -r "$PINNED" "${EXTRAS[@]}"; then
     PINS_OK=1
   # A domestic mirror can lag behind PyPI by weeks; retry upstream once before
@@ -125,9 +148,13 @@ if [ -f "$REQ" ] && grep -v '^[[:space:]]*#' "$REQ" | grep -v '^torch==' > "$PIN
   fi
 fi
 if [ "$PINS_OK" = "1" ]; then
-  echo "[setup] installed the published pins (requirements.txt, torch excluded)"
+  if [ -n "$PIN_TIER" ]; then
+    echo "[setup] installed the pin-matrix tier '$PIN_TIER' pins (torch excluded)"
+  else
+    echo "[setup] installed the reference pins (requirements.txt, torch excluded)"
+  fi
 else
-  echo "!! could not install the published pins — falling back to version ranges."
+  echo "!! could not install the pinned dependencies — falling back to version ranges."
   echo "!! results stay valid and are still real measurements, but the quantization"
   echo "!! kernels may differ from the image's, so vs_fp16 is not directly comparable."
   echo "!! energy.json records the versions actually used (software.packages)."
@@ -175,7 +202,7 @@ except Exception as e:
 print("   ok: 4-bit kernel ran on the GPU")
 PY
 }
-TORCH_CU="$(python -c 'import torch; print(torch.version.cuda or "cpu")' 2>/dev/null || echo unknown)"
+TORCH_CU="${TORCH_CU:-unknown}"   # recorded before the pin-matrix selection above
 BNB_STATUS=0
 bnb_gpu_check || BNB_STATUS=$?
 if [ "$BNB_STATUS" = "0" ]; then

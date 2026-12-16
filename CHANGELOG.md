@@ -40,6 +40,25 @@ next release is cut.
   `FETCH_HEAD^{commit}`, so detached tag checkouts work), never deleted or
   recloned; a non-git `ECOCOMPUTE_SRC` stops with guidance instead of being
   removed with `rm -rf`. Venv and model caches inside the checkout survive.
+- **NVML active-device UUID preference (issue #52 follow-up).**
+  `nvml_active_handle()` now resolves torch's logical `cuda:0` UUID
+  (`torch.cuda.get_device_properties(0).uuid`) through NVML
+  `nvmlDeviceGetHandleByUUID` before falling back to the first
+  `CUDA_VISIBLE_DEVICES` entry. That covers mixed-GPU hosts using the default
+  `CUDA_DEVICE_ORDER=FASTEST_FIRST` or containers where NVML index 0 is not
+  torch's device. The base fix (`614676c`: follow the first visible entry and
+  fail loudly on an unresolvable value) is unchanged; mocked tests cover UUID
+  preference, bytes-only pynvml and fallback.
+- **Pin matrix (`pin_matrix.json`, `requirements-cu126.txt`).** Documented
+  compatibility tiers: `cu13-reference` (published image: torch 2.13.x /
+  CUDA 13.0, bitsandbytes 0.43.3) and `torch2.7-cu126` (native torch 2.7.x /
+  CUDA 12.6, bitsandbytes 0.46.0; every other pin equals the reference).
+  `tools/pin_matrix.py` selects a tier from the host torch/CUDA build, and
+  `autodl/00_setup.sh` installs the matched tier's non-torch pins directly
+  instead of installing a reference bitsandbytes that cannot load on that
+  stack. Non-reference tiers remain honestly `matches_reference_pins: false`
+  with `differs_from_reference_pins: ["bitsandbytes 0.46.0 != 0.43.3"]`;
+  schema and report fields are unchanged.
 
 ## schema-1.4-r12 (2026-12-16)
 

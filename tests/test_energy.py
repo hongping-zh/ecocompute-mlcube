@@ -1810,6 +1810,12 @@ def test_read_gpu_temperature_returns_value_on_success():
 # starts with "0"; the helper must follow the first visible entry and refuse
 # to guess when it cannot resolve one.
 
+@pytest.fixture
+def no_torch_uuid(monkeypatch):
+    """Keep NVML-resolution tests deterministic on GPU test hosts too."""
+    monkeypatch.setattr(ecc, "_torch_active_gpu_uuid", lambda: None)
+
+
 def _fake_nvml(uuid_fails=False):
     fake = types.ModuleType("pynvml")
     calls = {"index": [], "uuid": []}
@@ -1829,14 +1835,14 @@ def _fake_nvml(uuid_fails=False):
     return fake, calls
 
 
-def test_nvml_active_handle_defaults_to_index_zero(monkeypatch):
+def test_nvml_active_handle_defaults_to_index_zero(monkeypatch, no_torch_uuid):
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     fake, calls = _fake_nvml()
     assert ecc.nvml_active_handle(fake) == "handle-0"
     assert calls["index"] == [0]
 
 
-def test_nvml_active_handle_follows_the_first_visible_entry(monkeypatch):
+def test_nvml_active_handle_follows_the_first_visible_entry(monkeypatch, no_torch_uuid):
     # "1, 2": torch runs on physical GPU 1; NVML must not sample GPU 0
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1, 2")
     fake, calls = _fake_nvml()
@@ -1844,7 +1850,7 @@ def test_nvml_active_handle_follows_the_first_visible_entry(monkeypatch):
     assert calls["index"] == [1]
 
 
-def test_nvml_active_handle_resolves_gpu_and_mig_uuids(monkeypatch):
+def test_nvml_active_handle_resolves_gpu_and_mig_uuids(monkeypatch, no_torch_uuid):
     for uuid in ("GPU-1234abcd", "MIG-5678beef"):
         monkeypatch.setenv("CUDA_VISIBLE_DEVICES", uuid)
         fake, calls = _fake_nvml()
@@ -1853,7 +1859,7 @@ def test_nvml_active_handle_resolves_gpu_and_mig_uuids(monkeypatch):
         assert calls["index"] == []
 
 
-def test_nvml_active_handle_supports_a_bytes_only_pynvml(monkeypatch):
+def test_nvml_active_handle_supports_a_bytes_only_pynvml(monkeypatch, no_torch_uuid):
     # pynvml 11.x wraps UUIDs as c_char_p(bytes); newer builds take str
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-1234abcd")
     fake = types.ModuleType("pynvml")
@@ -1870,7 +1876,7 @@ def test_nvml_active_handle_supports_a_bytes_only_pynvml(monkeypatch):
     assert seen == [str, bytes]
 
 
-def test_nvml_active_handle_refuses_to_fall_back_to_gpu0(monkeypatch):
+def test_nvml_active_handle_refuses_to_fall_back_to_gpu0(monkeypatch, no_torch_uuid):
     # a set-but-unresolvable CUDA_VISIBLE_DEVICES must fail loudly: silently
     # reading GPU 0 would mislabel and mismeasure the run
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-1234abcd")
@@ -1880,13 +1886,90 @@ def test_nvml_active_handle_refuses_to_fall_back_to_gpu0(monkeypatch):
     assert calls["index"] == []
 
 
-def test_probe_gpu_name_degrades_to_none_on_an_unresolvable_device(monkeypatch):
+def test_probe_gpu_name_degrades_to_none_on_an_unresolvable_device(
+        monkeypatch, no_torch_uuid):
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-1234abcd")
     fake, _ = _fake_nvml(uuid_fails=True)
     fake.nvmlInit = lambda: None
     fake.nvmlShutdown = lambda: None
     monkeypatch.setitem(sys.modules, "pynvml", fake)
     assert ecc.probe_gpu_name() is None
+
+
+def test_nvml_active_handle_prefers_torchs_active_device_uuid(monkeypatch):
+    # CUDA_DEVICE_ORDER=FASTEST_FIRST (or a container exposing one card) can
+    # make torch's cuda:0 differ from the first visible index; its UUID wins.
+    monkeypatch.setattr(ecc, "_torch_active_gpu_uuid", lambda: "GPU-from-torch")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4")
+    fake, calls = _fake_nvml()
+    assert ecc.nvml_active_handle(fake) == "handle-uuid"
+    assert calls["uuid"] == ["GPU-from-torch"]
+    assert calls["index"] == []
+
+
+def test_nvml_active_handle_falls_back_to_visible_entry_when_torch_uuid_fails(monkeypatch):
+    monkeypatch.setattr(ecc, "_torch_active_gpu_uuid", lambda: "GPU-from-torch")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4")
+    fake, calls = _fake_nvml(uuid_fails=True)
+    assert ecc.nvml_active_handle(fake) == "handle-4"
+    assert calls["index"] == [4]
+
+
+def test_nvml_active_handle_supports_bytes_only_pynvml_for_torch_uuid(monkeypatch):
+    monkeypatch.setattr(ecc, "_torch_active_gpu_uuid", lambda: "GPU-1234abcd")
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    fake = types.ModuleType("pynvml")
+    seen = []
+
+    def get_by_uuid(u):
+        seen.append(type(u))
+        if isinstance(u, str):
+            raise TypeError("bytes required")
+        return "handle-bytes"
+
+    fake.nvmlDeviceGetHandleByUUID = get_by_uuid
+    assert ecc.nvml_active_handle(fake) == "handle-bytes"
+    assert seen == [str, bytes]
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("GPU-torch-uuid", "GPU-torch-uuid"),
+    (b"GPU-torch-uuid", "GPU-torch-uuid"),
+])
+def test_torch_active_gpu_uuid_reads_the_device_uuid(monkeypatch, raw, expected):
+    class Dev:
+        uuid = raw
+
+    class Cuda:
+        @staticmethod
+        def is_available():
+            return True
+
+        @staticmethod
+        def get_device_properties(index):
+            assert index == 0
+            return Dev()
+
+    fake = types.ModuleType("torch")
+    fake.cuda = Cuda
+    monkeypatch.setitem(sys.modules, "torch", fake)
+    assert ecc._torch_active_gpu_uuid() == expected
+
+
+def test_torch_active_gpu_uuid_is_none_without_cuda(monkeypatch):
+    class Cuda:
+        @staticmethod
+        def is_available():
+            return False
+
+        @staticmethod
+        def get_device_properties(index):
+            raise AssertionError("must not query devices when CUDA is unavailable")
+
+    fake = types.ModuleType("torch")
+    fake.cuda = Cuda
+    monkeypatch.setitem(sys.modules, "torch", fake)
+    assert ecc._torch_active_gpu_uuid() is None
 
 
 def test_tampered_or_truncated_sidecar_is_detectable(tmp_path):

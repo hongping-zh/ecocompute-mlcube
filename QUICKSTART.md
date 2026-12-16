@@ -140,7 +140,7 @@ ECOCOMPUTE_MODE=docker bash quickstart.sh
 ECOCOMPUTE_MODE=native bash quickstart.sh
 ```
 
-Both paths run the same `entrypoint.py`, same pins from `requirements.txt`, same 10 decode iterations after 2 warmups.
+Both paths run the same `entrypoint.py` and fix dependencies from `requirements.txt`; native setup selects a documented tier from `pin_matrix.json` for the host torch/CUDA build (`requirements-cu126.txt` for torch 2.7.x + CUDA 12.6, issue #52) and reports any deviation from the image pins via `software.differs_from_reference_pins`.
 
 ---
 
@@ -213,7 +213,7 @@ ECO_PYTHON=/root/miniconda3/envs/eco310/bin/python \
 
 **bitsandbytes CUDA mismatch:** If torch is from a newer CUDA line, the pinned bitsandbytes looks for a `libbitsandbytes_cudaXXX.so` it doesn't ship. Setup runs a real 4-bit kernel as preflight check, and on failure upgrades bitsandbytes (one small wheel from the index you're already using). If that doesn't work, it falls back to reinstalling torch from the cu121 index (~2.5 GB).
 
-The upgrade leaves the published pins, so the report carries `software.differs_from_reference_pins` and `vs_fp16` is not directly comparable with image runs. It is also a **third stack**: the published ada curve was fit on bitsandbytes 0.45.5, this image pins 0.43.3, and an upgraded host can land on anything ≥0.45. The overlay page and `tools/check_regression.py` therefore compare any non-fit stack for **direction only** (quantized cheaper vs costlier), not magnitude.
+On torch 2.7.x hosts built for CUDA 12.6, setup selects the documented `torch2.7-cu126` tier from [`pin_matrix.json`](pin_matrix.json) instead of trying the reference bitsandbytes: it installs `requirements-cu126.txt` (bitsandbytes 0.46.0, all other non-torch pins equal to the reference). Any upgrade still leaves the published pins, so the report carries `software.differs_from_reference_pins` and `vs_fp16` is not directly comparable with image runs. It is also not the **fit stack**: the published ada curve was fit on bitsandbytes 0.45.5, this image pins 0.43.3, the cu126 tier pins 0.46.0, and other upgraded hosts can land on anything ≥0.45. The overlay page and `tools/check_regression.py` therefore compare any non-fit stack for **direction only** (quantized cheaper vs costlier), not magnitude.
 
 **The downgrade can come back silently.** Any later `pip install -r requirements.lock.txt` (or dependency resolution that touches bitsandbytes) re-pins 0.43.3 — and on a torch ≥ 2.13 / CUDA 13 host that version has no matching binary. The container does **not** error out: it falls back to dataset-derived reference values and still writes a schema-valid `energy.json`. This exact sequence happened on 2026-11-07: two arms of a batch ran on fallback before anyone noticed. Two habits close the trap:
 
@@ -286,7 +286,8 @@ A ROCm build of PyTorch on NVIDIA hardware (the hip-nvcc case) is still measured
 | `quality.perplexity_fp16` | Perplexity of FP16 baseline |
 | `quality.perplexity_quantized` | Perplexity of quantized model |
 | `quality.delta_vs_fp16_pct` | Perplexity delta (positive = quantization hurts quality) |
-| `software.matches_reference_pins` | Whether versions match the published pins |
+| `software.matches_reference_pins` | Whether versions match the published image pins |
+| `software.differs_from_reference_pins` | Packages that differ from the image pins (the `torch2.7-cu126` tier reports `bitsandbytes 0.46.0 != 0.43.3`) |
 
 **Window note:** current `main` prefills the 2048-token prompt once per arm outside the power sampler and then runs 10 iterations of 256-token KV-cached decode. The v1.1.0 anchors and `schema-1.4-r12` assets are legacy generation-window runs (per-iteration prefill included); they are not directly comparable with decode-only runs (see [TECHNICAL.md](TECHNICAL.md), "Context length and measurement-window comparability").
 

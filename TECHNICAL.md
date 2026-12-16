@@ -34,8 +34,10 @@ ecocompute-mlcube/
 ├── Dockerfile           # production, multi-stage: cuda + torch + transformers + bitsandbytes + NVML
 ├── Dockerfile.cpu       # slim CPU image (verification/CI, no-GPU reference path only)
 ├── entrypoint.py        # energy_estimate task: load → (quantize) → warmup → NVML sampler (paced above the floor; achieved rate recorded) → infer → energy.json
-├── requirements.txt     # top-level runtime deps, exact == pins
+├── requirements.txt     # top-level runtime deps, exact == pins (reference image tier)
 ├── requirements.lock.txt# full transitive lock (pip freeze from the verified image)
+├── requirements-cu126.txt # native torch 2.7.x / CUDA 12.6 compatibility tier (bitsandbytes 0.46.0)
+├── pin_matrix.json      # supported pinned-stack tiers: reference cu13 + torch2.7-cu126
 ├── requirements-dev.txt # pyyaml, jsonschema, pytest (tests only)
 ├── schema/energy.schema.json   # JSON Schema for the report (energy + optional quality fields)
 ├── quality/             # fixed public-domain text the perplexity probe scores, + its sha256
@@ -43,6 +45,7 @@ ecocompute-mlcube/
 ├── tests/               # pytest: schema validity, param passing, no-GPU honesty
 ├── tools/check_regression.py   # grade a measured report against the published curve (needs a GPU host)
 ├── tools/validate.py    # semantic validator: schema-valid ≠ protocol-conformant
+├── tools/pin_matrix.py  # select a pin-matrix tier for the host torch/CUDA build
 ├── quickstart.sh        # zero-config one-liner (docker or, without it, a venv install)
 ├── autodl/00_setup.sh   # AutoDL-specific setup (venv, torch, bitsandbytes preflight)
 ├── .github/workflows/ci.yml             # CI: pytest + shellcheck + CPU image + schema check
@@ -70,7 +73,7 @@ The report schema is defined in [`schema/energy.schema.json`](schema/energy.sche
 - `vs_fp16_energy_pct` — energy delta vs FP16 baseline (negative = savings)
 - `basis` — `measured` / `interpolated` / `extrapolated`
 - `measurement_source` — `direct-nvml` / `ecocompute-dataset`
-- `software` — versions of python, torch, CUDA, driver, packages; `matches_reference_pins` boolean
+- `software` — versions of python, torch, CUDA, driver, packages; `matches_reference_pins` boolean (compared against the reference image tier in `pin_matrix.json`)
 
 **Optional blocks (additive, schema 1.1+):**
 - `quality` — perplexity probe results (schema 1.1)
@@ -412,6 +415,26 @@ The same honesty guarantee holds if a GPU **is** present but NVML power telemetr
 ## Reproducible builds
 
 `requirements.txt` pins the top-level runtime deps to exact `==` versions, and `requirements.lock.txt` pins **all** transitive dependencies (a `pip freeze` captured from the verified CUDA image). The `Dockerfile` installs from the lock so builds are deterministic — important because `bitsandbytes` NF4/INT8 kernels (and `torch`) change their numeric behaviour between releases.
+
+**Pin matrix (`pin_matrix.json`).** Supported stacks are listed in
+[`pin_matrix.json`](pin_matrix.json); native setup selects the tier matching
+the host's actual torch/CUDA build via [`tools/pin_matrix.py`](tools/pin_matrix.py):
+
+| Tier | Host torch / CUDA | bitsandbytes | Requirements file | Role |
+|---|---|---|---|---|
+| `cu13-reference` | 2.13.x / CUDA 13.0 | 0.43.3 | `requirements.txt` (lock: `requirements.lock.txt`) | Published Docker image reference stack |
+| `torch2.7-cu126` | 2.7.x / CUDA 12.6 | 0.46.0 | `requirements-cu126.txt` | Documented native compatibility tier (e.g. A800; issue #52) |
+
+The `torch2.7-cu126` tier keeps `transformers`, `accelerate`, `nvidia-ml-py`,
+`pyyaml` and `sentencepiece` on the reference pins and changes only
+bitsandbytes to 0.46.0, whose wheels include the cuda126 kernels that 0.43.3
+lacks (issue #52: no `libbitsandbytes_cuda126.so` / missing `triton.ops` on
+torch 2.7.1+cu126). It is **not** the reference stack: a report from it still
+carries `software.matches_reference_pins: false` and
+`software.differs_from_reference_pins: ["bitsandbytes 0.46.0 != 0.43.3"]`, so
+`vs_fp16_energy_pct` is a separate comparability class, not directly
+comparable with image runs. Hosts outside the matrix keep the previous
+behavior (reference pins minus torch, then the bitsandbytes preflight).
 
 **Regenerate the lock:**
 ```bash

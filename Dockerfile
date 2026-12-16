@@ -52,6 +52,7 @@ COPY schema /workspace/schema
 # entrypoint's `validate` subcommand): stdlib-only when jsonschema is absent,
 # which is the case in this image, so it grades reports without extra installs.
 COPY tools /workspace/tools
+COPY pin_matrix.json /workspace/pin_matrix.json
 # The perplexity probe's fixed evaluation text: vendored so a run needs no network
 # and every contributor scores the same bytes.
 COPY quality /workspace/quality

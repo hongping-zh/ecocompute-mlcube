@@ -750,28 +750,68 @@ def _nvml_gpu_name(pynvml, handle):
     return name
 
 
+def _torch_active_gpu_uuid():
+    """UUID of torch's logical cuda:0 device, or None when unavailable.
+
+    torch applies CUDA_VISIBLE_DEVICES and CUDA_DEVICE_ORDER itself, so this is
+    the device whose inference the energy claim covers. Guarded for CPU-only
+    installs and builds whose device properties carry no NVIDIA UUID, where
+    the caller falls back to the environment.
+    """
+    try:
+        import torch
+        if not torch.cuda.is_available():
+            return None
+        prop = torch.cuda.get_device_properties(0)
+    except Exception:
+        return None
+    value = getattr(prop, "uuid", None)
+    if isinstance(value, bytes):
+        value = value.decode("ascii", "replace")
+    elif value is not None:
+        value = str(value)
+    return (value or "").strip() or None
+
+
+def _nvml_handle_by_uuid(pynvml, value):
+    """Resolve one UUID string through NVML (str, then bytes for old pynvml)."""
+    for arg in (value, value.encode()):
+        try:
+            return pynvml.nvmlDeviceGetHandleByUUID(arg)
+        except Exception:
+            continue
+    return None
+
+
 def nvml_active_handle(pynvml):
     """NVML handle of the GPU torch will actually use.
 
-    torch maps logical cuda:0 to the FIRST entry of CUDA_VISIBLE_DEVICES;
-    sampling NVML index 0 would read a different physical card on a
-    multi-GPU host - wrong name, wrong power, wrong energy (issue #52).
-    Numeric entries are physical indices; GPU/MIG UUID entries resolve via
-    ``nvmlDeviceGetHandleByUUID`` (str or bytes, depending on the pynvml
-    build); an unset variable keeps index 0; a set-but-unresolvable value
-    raises instead of silently sampling the wrong GPU.
+    Sampling NVML index 0 reads a different physical card on a multi-GPU host
+    whenever torch runs elsewhere - wrong name, wrong power, wrong energy
+    (issue #52). torch's own logical cuda:0 device UUID is the direct answer:
+    it already reflects CUDA_VISIBLE_DEVICES and CUDA_DEVICE_ORDER (e.g.
+    FASTEST_FIRST on a mixed-GPU host) and containers that expose one card.
+    If that UUID is unavailable or NVML cannot resolve it, fall back to the
+    first CUDA_VISIBLE_DEVICES entry: numeric entries are physical indices,
+    GPU/MIG UUID entries resolve via ``nvmlDeviceGetHandleByUUID`` (str or
+    bytes, depending on the pynvml build); an unset variable keeps index 0; a
+    set-but-unresolvable value raises instead of silently sampling the wrong
+    GPU.
     """
+    torch_uuid = _torch_active_gpu_uuid()
+    if torch_uuid:
+        handle = _nvml_handle_by_uuid(pynvml, torch_uuid)
+        if handle is not None:
+            return handle
     cvd = os.environ.get("CUDA_VISIBLE_DEVICES")
     first = (cvd.split(",")[0].strip() if cvd is not None else "")
     if not first:
         return pynvml.nvmlDeviceGetHandleByIndex(0)
     if first.isdigit():
         return pynvml.nvmlDeviceGetHandleByIndex(int(first))
-    for arg in (first, first.encode()):
-        try:
-            return pynvml.nvmlDeviceGetHandleByUUID(arg)
-        except Exception:
-            continue
+    handle = _nvml_handle_by_uuid(pynvml, first)
+    if handle is not None:
+        return handle
     raise RuntimeError(
         "CUDA_VISIBLE_DEVICES starts with %r, which NVML cannot resolve to "
         "a device handle; refusing to sample NVML index 0, which is not the "
