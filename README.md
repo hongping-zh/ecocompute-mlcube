@@ -82,10 +82,28 @@ python tools/demo.py
 
 ### Batch > 1 (Offline scenario)
 
-The default run is batch 1 (SingleStream). For Offline runs, pass `--batch_size 32` or swap in the ready-made parameter set:
+The default run is batch 1 (SingleStream). For Offline runs, pass `--batch_size 32` to the entrypoint, or set `ECOCOMPUTE_BATCH_SIZE=32` for `quickstart.sh` from this repository (the pinned r11 release asset predates that variable), or swap in the ready-made parameter set:
 
 ```bash
-bash quickstart.sh -- --parameters_file parameters/bert_bs32.yaml
+# quickstart.sh from a checkout of this repository
+ECOCOMPUTE_BATCH_SIZE=32 bash quickstart.sh
+
+# or the entrypoint directly (native checkout)
+python3 entrypoint.py energy_estimate --model Qwen/Qwen2.5-3B-Instruct --params_b 3 \
+  --precision NF4 --batch_size 32 --output_dir ./ecocompute-out
+
+# or the container directly (pinned image)
+docker run --rm --gpus all --user "$(id -u):$(id -g)" \
+  -v "$PWD/ecocompute-out:/workspace/outputs" \
+  -v "$HOME/.cache/ecocompute-hf:/workspace/models/.hf" \
+  -e HOME=/workspace/models/.hf -e HF_HOME=/workspace/models/.hf \
+  ghcr.io/hongping-zh/ecocompute-mlcube@sha256:8827c6021dd36f66286ae515cc88b088546d4bbc44e59066cf1c360db8b03ded \
+  energy_estimate --model Qwen/Qwen2.5-3B-Instruct --params_b 3 \
+  --precision NF4 --batch_size 32 --output_dir /workspace/outputs
+
+# or a ready-made parameter file (native checkout)
+python3 entrypoint.py run --parameters_file workspace/parameters/bert_bs32.yaml \
+  --output_dir ./ecocompute-out
 ```
 
 Two things change in `energy.json`: `scenario` becomes `Offline`, and the report gains a `tokens_per_run_note` — `tokens_per_run` counts **per sequence**, so each decode iteration generates `tokens_per_run × batch_size` tokens in total (`tokens_generated` records that total; `energy_per_token_mj` is amortized over it).

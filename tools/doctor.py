@@ -51,8 +51,8 @@ def check_python() -> tuple[str, str]:
     if v >= (3, 10):
         return STATUS_PASS, f"python {version}"
     return STATUS_WARN, (
-        f"python {version} - the reference stack pins 3.10; older "
-        "versions are untested (torch/bitsandbytes wheels may not install)")
+        f"python {version} - the reference stack needs Python 3.10+ "
+        "(torch/bitsandbytes wheels are not published for older versions)")
 
 
 def check_pynvml() -> tuple[str, str]:
@@ -76,7 +76,9 @@ def check_gpu() -> tuple[str, list[dict] | str]:
         import pynvml
         pynvml.nvmlInit()
     except ImportError:
-        return STATUS_FAIL, []
+        return STATUS_FAIL, (
+            "pynvml is not installed - cannot query NVML "
+            "(pip install nvidia-ml-py)")
     except pynvml.NVMLError as e:
         hint = (
             "WSL2: check /usr/lib/wsl/lib/nvidia-smi runs on the host; "
@@ -90,7 +92,7 @@ def check_gpu() -> tuple[str, list[dict] | str]:
     if count == 0:
         return STATUS_FAIL, (
             "NVML initialised but reports zero devices - no NVIDIA GPU is "
-            "visible to this process"), []
+            "visible to this process")
 
     devices = []
     for i in range(count):
@@ -207,8 +209,9 @@ def main() -> int:
         return 1
 
     gpu_status, payload = check_gpu()
-    if isinstance(payload, str):
-        _print(gpu_status, payload)
+    if isinstance(payload, str) or not payload:
+        _print(gpu_status,
+               payload if isinstance(payload, str) else "NVML reported no devices")
         print("\ndoctor summary: NOT READY - no usable GPU (message above)")
         return 1
     _print(gpu_status,

@@ -220,7 +220,7 @@ else
     elif [ -n "$TORCH_PIN" ]; then
       echo "[setup] torch==$TORCH_PIN is not published on the cu121 index; taking its newest cu121 build instead"
     fi
-    echo "[setup] reinstalling $TORCH_SPEC from the cu121 index (what the image is built on)"
+    echo "[setup] reinstalling $TORCH_SPEC from the cu121 index (fallback for older AutoDL drivers; the production image uses CUDA 13.0)"
     python -m pip install --index-url https://download.pytorch.org/whl/cu121 \
       --force-reinstall "$TORCH_SPEC" || true
     if bnb_gpu_check; then

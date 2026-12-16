@@ -1,0 +1,81 @@
+"""Packaging invariants: what the image ships and what the docs promise.
+
+The production image does not install jsonschema, so self-checking a report
+inside the container depends on tools/ being copied in and the built-in
+checker covering the schema. The CUDA base image must match the cu13 lock.
+These checks run on the host in milliseconds instead of after a 20-minute
+image build.
+"""
+import hashlib
+import re
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+PREFIX = "ECO" + "COMPUTE"
+DIGEST = "sha256:8827c6021dd36f66286ae515cc88b088546d4bbc44e59066cf1c360db8b03ded"
+
+
+def _read(rel):
+    return (REPO / rel).read_text(encoding="utf-8")
+
+
+def _lf_sha256(rel):
+    raw = (REPO / rel).read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def test_both_images_ship_the_validator_and_schema():
+    for name in ("Dockerfile", "Dockerfile.cpu"):
+        text = _read(name)
+        assert "COPY tools /workspace/tools" in text, name
+        assert "COPY schema /workspace/schema" in text, name
+        assert "COPY entrypoint.py /workspace/entrypoint.py" in text, name
+
+
+def test_cuda_base_image_matches_the_cu13_lock():
+    df = _read("Dockerfile")
+    m = re.search(
+        r"nvidia/cuda:(\d+)\.(\d+)\.(\d+)-cudnn-runtime-ubuntu(\d+\.\d+)", df)
+    assert m, "Dockerfile must name the pinned CUDA base image"
+    base = tuple(int(x) for x in m.groups()[:3])
+    lock = _read("requirements.lock.txt")
+    lk = re.search(r"^cuda-toolkit==(\d+)\.(\d+)\.(\d+)\.\d+", lock, re.M)
+    assert lk, "lock must pin cuda-toolkit"
+    assert tuple(int(x) for x in lk.groups()) == base, (lk.group(0), m.group(0))
+    assert "nvidia-cudnn-cu13" in lock
+    assert "torch==2.13.0" in lock
+    # Ubuntu 24.04 supplies the Python 3.12 the wheels target
+    assert m.group(4) == "24.04", m.group(0)
+    assert "cuda:12" not in df and "cu121" not in df
+
+
+def test_quickstart_defaults_to_the_pinned_digest_and_reads_batch_size():
+    qs = _read("quickstart.sh")
+    assert f'{PREFIX}_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@{DIGEST}' in qs
+    assert "ecocompute-mlcube:latest" not in qs
+    assert f'{PREFIX}_BATCH_SIZE' in qs
+    assert "--batch_size" in qs
+    rs = _read("run.sh")
+    assert f'{PREFIX}_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@{DIGEST}' in rs
+    assert "ecocompute-mlcube:latest" not in rs
+    assert f'export {PREFIX}_IMAGE="$IMAGE"' in rs
+
+
+def test_readme_batch_commands_match_the_entrypoint_flags():
+    readme = _read("README.md")
+    assert f"{PREFIX}_BATCH_SIZE=32 bash quickstart.sh" in readme
+    assert "--batch_size 32" in readme
+    assert "-- --parameters_file" not in readme
+    # the commands shown must be flags the entrypoint actually defines
+    ent = _read("entrypoint.py")
+    for flag in ("--batch_size", "--parameters_file", "--output_dir"):
+        assert flag in readme and flag in ent, flag
+
+
+def test_technical_pinned_hashes_match_the_files():
+    tech = _read("TECHNICAL.md")
+    schema_pin = re.search(r"Report schema SHA-256: `([0-9a-f]{64})`", tech)
+    val_pin = re.search(r"`tools/validate.py` SHA-256: `([0-9a-f]{64})`", tech)
+    assert schema_pin and val_pin
+    assert schema_pin.group(1) == _lf_sha256("schema/energy.schema.json")
+    assert val_pin.group(1) == _lf_sha256("tools/validate.py")

@@ -1,7 +1,13 @@
 # EcoCompute energy-methodology MLCube — production image (multi-stage).
 # Stage 1 (builder) installs pinned deps into an isolated venv so the runtime
 # image is reproducible and lean; Stage 2 copies only that venv.
-ARG CUDA_IMAGE=nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04
+#
+# The base image carries the CUDA 13 runtime the lock is built for:
+# requirements.lock.txt pins cuda-toolkit 13.0.3.0, nvidia-cudnn-cu13 and the
+# cu13 wheels of torch 2.13.0, so a CUDA 12.x base would contradict the
+# installed stack. Ubuntu 24.04 also supplies the Python 3.12 interpreter the
+# wheels target.
+ARG CUDA_IMAGE=nvidia/cuda:13.0.3-cudnn-runtime-ubuntu24.04
 # Build-time identity carried into the runtime stage and read by
 # entrypoint.py for the report provenance block (the registry tag is
 # a moving label; these fields are what a report can be traced by).
@@ -42,6 +48,10 @@ COPY entrypoint.py /workspace/entrypoint.py
 COPY workspace/parameters /workspace/parameters
 # Shipped so every run can self-check its report before claiming schema validity.
 COPY schema /workspace/schema
+# The standalone protocol validator behind `ecocompute validate` (and the
+# entrypoint's `validate` subcommand): stdlib-only when jsonschema is absent,
+# which is the case in this image, so it grades reports without extra installs.
+COPY tools /workspace/tools
 # The perplexity probe's fixed evaluation text: vendored so a run needs no network
 # and every contributor scores the same bytes.
 COPY quality /workspace/quality

@@ -18,6 +18,10 @@ set -euo pipefail
 
 RELEASE="schema-1.3-r11"
 BASE_URL="https://github.com/hongping-zh/ecocompute-mlcube/releases/download/${RELEASE}"
+# The published quickstart.sh defaults to the moving :latest tag. Pin the
+# container by digest here (r11 image, built from release commit 3890d75) so
+# the one-liner runs exactly the reviewed image; ECOCOMPUTE_IMAGE still wins.
+IMAGE="${ECOCOMPUTE_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@sha256:8827c6021dd36f66286ae515cc88b088546d4bbc44e59066cf1c360db8b03ded}"
 
 # ----------------------------------------------------------------- defaults --
 MODEL_SHORT=""
@@ -165,7 +169,8 @@ if [ "$DRY_RUN" = "1" ]; then
   echo "    $BASE_URL/SHA256SUMS"
   echo "  [dry-run] Would execute:"
   echo "    ECOCOMPUTE_MODEL='$MODEL_ID' ECOCOMPUTE_PARAMS_B='$PARAMS_B' \\"
-  echo "    ECOCOMPUTE_PRECISION='$PRECISION' bash quickstart.sh"
+  echo "    ECOCOMPUTE_PRECISION='$PRECISION' \\"
+  echo "    ECOCOMPUTE_IMAGE='$IMAGE' bash quickstart.sh"
   echo ""
   echo "  [dry-run] Exiting without executing anything."
   exit 0
@@ -193,5 +198,6 @@ echo ""
 export ECOCOMPUTE_MODEL="$MODEL_ID"
 export ECOCOMPUTE_PARAMS_B="$PARAMS_B"
 export ECOCOMPUTE_PRECISION="$PRECISION"
+export ECOCOMPUTE_IMAGE="$IMAGE"
 
 exec bash "$TMPDIR/quickstart.sh"

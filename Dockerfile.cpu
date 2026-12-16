@@ -20,6 +20,8 @@ WORKDIR /workspace
 COPY entrypoint.py /workspace/entrypoint.py
 COPY workspace/parameters /workspace/parameters
 COPY schema /workspace/schema
+# Standalone validator (`entrypoint.py validate`), stdlib-only without jsonschema.
+COPY tools /workspace/tools
 
 # Non-root, matching the production image (see Dockerfile).
 RUN useradd --create-home --uid 1000 --user-group ecocompute \

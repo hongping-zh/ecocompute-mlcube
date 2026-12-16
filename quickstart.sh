@@ -56,9 +56,13 @@
 #   ECOCOMPUTE_MODEL       HF model id      (default TinyLlama/TinyLlama-1.1B-Chat-v1.0)
 #   ECOCOMPUTE_PARAMS_B    size in billions (default 1.1 - must match the model)
 #   ECOCOMPUTE_PRECISION   NF4 | INT8       (default NF4; FP16 is always measured too)
+#   ECOCOMPUTE_BATCH_SIZE  batch size        (default 1 = SingleStream; >1 is the
+#                          Offline scenario - schema-valid but not v1.1-core)
 #   ECOCOMPUTE_ITERATIONS  decode runs      (default 10, as in the published dataset)
-#   ECOCOMPUTE_IMAGE       image ref        (default ghcr.io/hongping-zh/ecocompute-mlcube:latest;
-#                          pin a digest from the release page for a reproducible image)
+#   ECOCOMPUTE_IMAGE       image ref        (default the schema-1.3-r11 image pinned by
+#                          digest, ghcr.io/hongping-zh/ecocompute-mlcube@sha256:8827c602...;
+#                          a tag such as :latest is a moving label - override only
+#                          deliberately, e.g. ECOCOMPUTE_IMAGE=<ref>@sha256:...)
 #   ECOCOMPUTE_OUT         output directory (default ./ecocompute-out)
 #   ECOCOMPUTE_GPU_ARGS    docker GPU flags (default "--gpus all"; e.g. --gpus "device=1")
 #   ECOCOMPUTE_NO_BUILD=1  fail instead of building locally when the pull fails
@@ -100,10 +104,11 @@ for arg in "$@"; do
   esac
 done
 
-IMAGE="${ECOCOMPUTE_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube:latest}"
+IMAGE="${ECOCOMPUTE_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@sha256:8827c6021dd36f66286ae515cc88b088546d4bbc44e59066cf1c360db8b03ded}"
 MODEL="${ECOCOMPUTE_MODEL:-TinyLlama/TinyLlama-1.1B-Chat-v1.0}"
 PARAMS_B="${ECOCOMPUTE_PARAMS_B:-1.1}"
 PRECISION="${ECOCOMPUTE_PRECISION:-NF4}"
+BATCH_SIZE="${ECOCOMPUTE_BATCH_SIZE:-}"
 ITERATIONS="${ECOCOMPUTE_ITERATIONS:-10}"
 # --share only builds a local URL, so it is always on; --prefetch talks to the
 # estimator API before measuring, so it stays opt-in.
@@ -122,6 +127,19 @@ REPO_REF="${ECOCOMPUTE_REF:-main}"
 say()  { printf '\033[36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33m[warn]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
+
+BATCH_ARGS=()
+BATCH_DISPLAY=""
+if [ -n "$BATCH_SIZE" ]; then
+  case "$BATCH_SIZE" in
+    *[!0-9]*|'') die "ECOCOMPUTE_BATCH_SIZE must be a positive integer (got '$BATCH_SIZE')." ;;
+  esac
+  if [ "$BATCH_SIZE" = "0" ]; then
+    die "ECOCOMPUTE_BATCH_SIZE must be a positive integer (got '$BATCH_SIZE')."
+  fi
+  BATCH_ARGS=(--batch_size "$BATCH_SIZE")
+  BATCH_DISPLAY="--batch_size $BATCH_SIZE "
+fi
 
 summarize() {
   local report="$OUT/energy.json"
@@ -192,6 +210,7 @@ if [ "$DRY_RUN" = 1 ]; then
   printf '  mode            : %s\n' "$MODE"
   printf '  workload        : %s (%s B), %s vs FP16, %s iterations + 2 warmups\n' \
     "$MODEL" "$PARAMS_B" "$PRECISION" "$ITERATIONS"
+  printf '  batch size      : %s\n' "${BATCH_SIZE:-1 (default)}"
   printf '  output dir      : %s  (created if missing; report + overlay link land here)\n' "$OUT"
   if [ "$MODE" = docker ]; then
     printf '  image           : %s\n' "$IMAGE"
@@ -207,8 +226,8 @@ if [ "$DRY_RUN" = 1 ]; then
       "$(id -u)" "$(id -g)" "${GPU_ARGS[*]}" \
       "$([ "${ECOCOMPUTE_READONLY:-0}" = 1 ] && echo '--read-only --tmpfs /tmp:rw,size=1g ' || echo '')" \
       "-v $OUT:/workspace/outputs -v $CACHE:/workspace/models/.hf ..."
-    printf '                     ... energy_estimate --model %s --params_b %s --precision %s --gpu_arch auto --iterations %s --warmup 2 --output_dir /workspace/outputs %s\n' \
-      "$MODEL" "$PARAMS_B" "$PRECISION" "$ITERATIONS" "${EXTRA_ARGS[*]}"
+    printf '                     ... energy_estimate --model %s --params_b %s --precision %s --gpu_arch auto --iterations %s --warmup 2 --output_dir /workspace/outputs %s%s\n' \
+      "$MODEL" "$PARAMS_B" "$PRECISION" "$ITERATIONS" "$BATCH_DISPLAY" "${EXTRA_ARGS[*]}"
   else
     if   [ -n "${ECOCOMPUTE_SRC:-}" ]; then SRC="$ECOCOMPUTE_SRC"
     elif [ -d /root/autodl-tmp ];     then SRC=/root/autodl-tmp/ecocompute/src
@@ -218,10 +237,10 @@ if [ "$DRY_RUN" = 1 ]; then
     printf '  model cache     : on the same disk (the setup script picks the HF cache dir)\n'
     printf '  commands        : git clone --depth 1 --branch %s https://github.com/hongping-zh/ecocompute-mlcube.git %s\n' "$REPO_REF" "$SRC"
     printf '                     bash %s/autodl/00_setup.sh   (creates the venv, installs the pins)\n' "$SRC"
-    printf '                     %s/entrypoint.py energy_estimate --model %s --params_b %s --precision %s --gpu_arch auto --iterations %s --warmup 2 --output_dir %s %s\n' \
-      "$SRC" "$MODEL" "$PARAMS_B" "$PRECISION" "$ITERATIONS" "$OUT" "${EXTRA_ARGS[*]}"
+    printf '                     %s/entrypoint.py energy_estimate --model %s --params_b %s --precision %s --gpu_arch auto --iterations %s --warmup 2 --output_dir %s %s%s\n' \
+      "$SRC" "$MODEL" "$PARAMS_B" "$PRECISION" "$ITERATIONS" "$OUT" "$BATCH_DISPLAY" "${EXTRA_ARGS[*]}"
   fi
-  printf '  env vars read   : ECOCOMPUTE_MODEL PARAMS_B PRECISION ITERATIONS IMAGE OUT GPU_ARGS\n'
+  printf '  env vars read   : ECOCOMPUTE_MODEL PARAMS_B BATCH_SIZE PRECISION ITERATIONS IMAGE OUT GPU_ARGS\n'
   printf '                     MODE REF SRC CACHE PREFETCH QUALITY NO_BUILD READONLY ALLOW_FALLBACK\n'
   say "dry run - nothing was executed. Re-run without --dry-run to measure."
   exit 0
@@ -267,7 +286,7 @@ if [ "$MODE" = native ]; then
      && ! "$VENV_DIR/bin/python" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'; then
     warn "$VENV_DIR is python $("$VENV_DIR/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])'), too old for the published pins (need >= 3.9)."
     warn "the run still measures, but the report will say it is not comparable with image runs. To use the pins:"
-    warn "  rm -rf $VENV_DIR && ECO_PYTHON=/path/to/python3.10 SKIP_DOWNLOAD=1 bash $SRC/autodl/00_setup.sh"
+    warn "  rm -rf $VENV_DIR && ECO_PYTHON=/path/to/python3.12 SKIP_DOWNLOAD=1 bash $SRC/autodl/00_setup.sh"
   fi
   say "installing dependencies (venv: $VENV_DIR) - a few minutes the first time"
   SKIP_DOWNLOAD=1 bash "$SRC/autodl/00_setup.sh"
@@ -307,6 +326,7 @@ PY
     --gpu_arch auto \
     --iterations "$ITERATIONS" \
     --warmup 2 \
+    ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} \
     --output_dir "$OUT" \
     "${EXTRA_ARGS[@]}" || rc=$?
   case "$rc" in
@@ -370,6 +390,7 @@ measure() {
       --gpu_arch auto \
       --iterations "$ITERATIONS" \
       --warmup 2 \
+      ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} \
       --output_dir /workspace/outputs \
       "${EXTRA_ARGS[@]}"
 }

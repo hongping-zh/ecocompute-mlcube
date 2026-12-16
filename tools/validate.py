@@ -30,14 +30,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 try:
     import jsonschema
-except ImportError:  # pragma: no cover
-    print("error: jsonschema is required (pip install jsonschema)", file=sys.stderr)
-    sys.exit(3)
+except ImportError:  # standard-library fallback: the container image has no jsonschema
+    jsonschema = None
 
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_SCHEMA = REPO / "schema" / "energy.schema.json"
@@ -59,8 +59,121 @@ def _fmt(v: "Violation") -> str:
     return line
 
 
+def _path_escapes_report_dir(fp: str) -> bool:
+    """True when a sidecar reference could resolve outside the report
+    directory (absolute path, drive letter, or a '..' segment)."""
+    return (PurePosixPath(fp).is_absolute()
+            or PureWindowsPath(fp).is_absolute()
+            or PureWindowsPath(fp).drive != ""
+            or ".." in PurePosixPath(fp).parts
+            or ".." in PureWindowsPath(fp).parts)
+
+
+_JSON_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool,
+               "integer": int, "number": (int, float), "null": type(None)}
+_BUILTIN_ASSERTION_KEYWORDS = frozenset({
+    "type", "const", "enum", "minimum", "pattern", "minLength", "required",
+    "properties", "additionalProperties", "items", "allOf", "if", "then", "else"})
+_BUILTIN_ANNOTATION_KEYWORDS = frozenset({
+    "$schema", "$id", "title", "description", "default", "examples", "$comment"})
+
+
+def _builtin_json_equal(a, b):
+    """JSON Schema equality: bool is not a number (1 != true), arrays and
+    objects compare element-wise."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return (a.keys() == b.keys()
+                and all(_builtin_json_equal(a[k], b[k]) for k in a))
+    if isinstance(a, list) and isinstance(b, list):
+        return (len(a) == len(b)
+                and all(_builtin_json_equal(x, y) for x, y in zip(a, b)))
+    return type(a) is type(b) and a == b
+
+
+def _builtin_schema_errors(node, schema, path="") -> list[str]:
+    """Dependency-free draft-07 subset check covering every construct in
+    schema/energy.schema.json: type/const/enum/minimum/pattern/minLength/
+    required/properties/additionalProperties/items/allOf/if-then-else.
+
+    Mirrors entrypoint._check_against_schema so the standalone validator (and
+    the validator inside the container image, which ships no jsonschema) grade
+    a report exactly as the image's built-in checker does. An assertion keyword
+    this checker does not implement is reported as an error, not waved through.
+    """
+    errors = []
+    loc = path or "<root>"
+    unknown = set(schema) - _BUILTIN_ASSERTION_KEYWORDS - _BUILTIN_ANNOTATION_KEYWORDS
+    if unknown:
+        errors.append("%s: builtin checker does not support schema keyword(s) %s"
+                      % (loc, ", ".join(sorted(unknown))))
+    types = schema.get("type")
+    if types:
+        names = [types] if isinstance(types, str) else list(types)
+        allowed = []
+        for name in names:
+            t = _JSON_TYPES.get(name)
+            allowed.extend(t if isinstance(t, tuple) else [t] if t else [])
+        allowed = tuple(allowed)
+        # bool is a subclass of int in Python; JSON Schema treats them as distinct.
+        if not isinstance(node, allowed) or (isinstance(node, bool) and bool not in allowed):
+            return ["%s: expected %s, got %s" % (loc, types, type(node).__name__)]
+    if "const" in schema and not _builtin_json_equal(node, schema["const"]):
+        errors.append("%s: must be %r, got %r" % (path, schema["const"], node))
+    if "enum" in schema and not any(_builtin_json_equal(node, e) for e in schema["enum"]):
+        errors.append("%s: %r not in %s" % (path, node, schema["enum"]))
+    if ("minimum" in schema and isinstance(node, (int, float))
+            and not isinstance(node, bool) and node < schema["minimum"]):
+        errors.append("%s: %s below minimum %s" % (path, node, schema["minimum"]))
+    if isinstance(node, str):
+        if "minLength" in schema and len(node) < schema["minLength"]:
+            errors.append("%s: shorter than minLength %s" % (loc, schema["minLength"]))
+        if "pattern" in schema and re.search(schema["pattern"], node) is None:
+            errors.append("%s: %r does not match pattern %r"
+                          % (loc, node, schema["pattern"]))
+    if isinstance(node, dict):
+        for key in schema.get("required", []):
+            if key not in node:
+                errors.append("%s: missing required field '%s'" % (loc, key))
+        properties = schema.get("properties", {})
+        for key, sub in properties.items():
+            if key in node:
+                errors += _builtin_schema_errors(node[key], sub,
+                                                 "%s.%s" % (path, key) if path else key)
+        extra = schema.get("additionalProperties")
+        if isinstance(extra, dict):
+            for key, value in node.items():
+                if key not in properties:
+                    errors += _builtin_schema_errors(
+                        value, extra, "%s.%s" % (path, key) if path else key)
+        elif extra is False:
+            for key in node:
+                if key not in properties:
+                    errors.append("%s: additional property '%s' is not allowed"
+                                  % (loc, key))
+    if isinstance(node, list) and isinstance(schema.get("items"), dict):
+        for i, value in enumerate(node):
+            errors += _builtin_schema_errors(
+                value, schema["items"], "%s[%d]" % (path, i))
+    for sub in schema.get("allOf", []):
+        errors += _builtin_schema_errors(node, sub, path)
+    if "if" in schema:
+        if not _builtin_schema_errors(node, schema["if"], path):
+            if "then" in schema:
+                errors += _builtin_schema_errors(node, schema["then"], path)
+        elif "else" in schema:
+            errors += _builtin_schema_errors(node, schema["else"], path)
+    return errors
+
+
 def check_schema(report, schema) -> str | None:
     """Returns None on success, a compact message on failure."""
+    if jsonschema is None:
+        errors = _builtin_schema_errors(report, schema)
+        return "; ".join(errors[:4]) if errors else None
     try:
         jsonschema.validate(report, schema)
         return None
@@ -511,11 +624,7 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
             # outside the directory being validated. The published contract
             # ("the sidecar sits next to the report") is enforced here.
             fp = str(fe.get("file", ""))
-            escaped = (PurePosixPath(fp).is_absolute()
-                       or PureWindowsPath(fp).is_absolute()
-                       or PureWindowsPath(fp).drive != ""
-                       or ".." in PurePosixPath(fp).parts
-                       or ".." in PureWindowsPath(fp).parts)
+            escaped = _path_escapes_report_dir(fp)
             if escaped:
                 v.append(Violation(
                     "7.5", f"{tag}: the sidecar path {fp!r} escapes the "
@@ -525,39 +634,42 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                     "the report in the directory that holds them"))
             declared_sha = fe.get("sha256")
             raw = None
-            if declared_sha is not None and not escaped:
-                if report_dir is None:
-                    pass  # dict-only caller: file-level checks unavailable
-                else:
-                    sidecar = report_dir / str(fe.get("file", ""))
-                    try:
-                        raw = sidecar.read_bytes()
-                    except OSError:
-                        raw = None
-                    if raw is None:
+            if not escaped and report_dir is not None:
+                # Read the sidecar whenever it sits next to the report, even
+                # without a declared digest: a digest-less entry is a pre-L0
+                # record in core, but once the file is there its timestamps
+                # and row count are still graded - "whole_run", or no digest,
+                # must not switch the checks off.
+                sidecar = report_dir / str(fe.get("file", ""))
+                try:
+                    raw = sidecar.read_bytes()
+                except OSError:
+                    raw = None
+                if raw is None:
+                    if declared_sha is not None:
                         v.append(Violation(
                             "7.5", f"{tag}: declared a sha256 digest but the "
                             f"sidecar file {fe.get('file')!r} is not found "
                             "next to the report",
                             "an L0 claim must ship its evidence: validate the "
                             "report in the directory that holds its sidecar CSVs"))
-                    else:
-                        actual_sha = hashlib.sha256(raw).hexdigest()
-                        if actual_sha != declared_sha:
-                            db = fe.get("bytes")
-                            if isinstance(db, int) and len(raw) < db:
-                                kind = f"truncated: {len(raw)} bytes on disk vs {db} declared"
-                            elif isinstance(db, int) and len(raw) > db:
-                                kind = f"extended: {len(raw)} bytes on disk vs {db} declared"
-                            else:
-                                kind = "tampered: byte count matches but content differs"
-                            v.append(Violation(
-                                "7.5", f"{tag}: recomputed sha256 "
-                                f"{actual_sha[:16]}... does not match the "
-                                f"declared digest (file looks {kind})",
-                                "the sidecar changed after the report was "
-                                "generated - restore the original file or "
-                                "regenerate the report"))
+                elif declared_sha is not None:
+                    actual_sha = hashlib.sha256(raw).hexdigest()
+                    if actual_sha != declared_sha:
+                        db = fe.get("bytes")
+                        if isinstance(db, int) and len(raw) < db:
+                            kind = f"truncated: {len(raw)} bytes on disk vs {db} declared"
+                        elif isinstance(db, int) and len(raw) > db:
+                            kind = f"extended: {len(raw)} bytes on disk vs {db} declared"
+                        else:
+                            kind = "tampered: byte count matches but content differs"
+                        v.append(Violation(
+                            "7.5", f"{tag}: recomputed sha256 "
+                            f"{actual_sha[:16]}... does not match the "
+                            f"declared digest (file looks {kind})",
+                            "the sidecar changed after the report was "
+                            "generated - restore the original file or "
+                            "regenerate the report"))
 
             rows = None
             if raw is not None:
@@ -591,18 +703,34 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                     # Without this edge a 1 Hz sidecar behind a declared
                     # 10 Hz window would certify as a 10 Hz measurement -
                     # the digest, window and integral are all self-
-                    # consistent at any rate.
-                    if stream == "measure_window" and isinstance(sw, dict):
+                    # consistent at any rate. Every parsed sidecar is
+                    # graded, whatever its `stream` label: whole_run is a
+                    # second sampler, not an exemption. The graded window
+                    # is sample_window when it names a valid slice, else
+                    # the whole file.
+                    wrows = None
+                    if isinstance(sw, dict):
                         fs3, ls3 = sw.get("first_sample"), sw.get("last_sample")
-                        if isinstance(fs3, int) and isinstance(ls3, int) \
-                                and 0 <= fs3 < ls3 < len(rows):
+                        if (isinstance(fs3, int) and isinstance(ls3, int)
+                                and 0 <= fs3 <= ls3 < len(rows)):
                             wrows = rows[fs3:ls3 + 1]
+                    else:
+                        wrows = rows
+                    if wrows is not None:
+                        if len(wrows) < 2:
+                            v.append(Violation(
+                                "1.2", f"{tag}: the sidecar holds fewer than "
+                                "two samples in the graded window; no achieved "
+                                "sample rate can be derived",
+                                "t_s must span at least one interval so the "
+                                "achieved rate can be derived"))
+                        else:
                             span = wrows[-1][0] - wrows[0][0]
                             if span <= 0:
                                 v.append(Violation(
-                                    "1.2", f"{tag}: the measure-window "
-                                    "timestamps do not advance; no achieved "
-                                    "sample rate can be derived",
+                                    "1.2", f"{tag}: the sidecar timestamps do "
+                                    "not advance; no achieved sample rate can "
+                                    "be derived",
                                     "t_s must increase across the window the "
                                     "integral is taken over"))
                             else:
@@ -639,16 +767,29 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                                         "rate"))
 
             iv = fe.get("integral")
-            if iv is not None and rows is not None and sw is not None:
-                fs2 = sw.get("first_sample", 0)
-                ls2 = sw.get("last_sample", len(rows) - 1)
-                window = rows[fs2:ls2 + 1]
-                rederived = 0.0
-                for i in range(len(window) - 1):
-                    rederived += (window[i][1] + window[i + 1][1]) / 2.0 \
-                        * (window[i + 1][0] - window[i][0])
+            if iv is not None and rows is not None:
+                # The integral's window is sample_window when it names a valid
+                # slice; a whole_run integral with no declared window can only
+                # be the whole file. An incoherent window is already flagged
+                # by 4.7.4/4.7.8 and is not re-integrated.
+                if isinstance(sw, dict):
+                    fs2, ls2 = sw.get("first_sample"), sw.get("last_sample")
+                    valid_window = (isinstance(fs2, int) and isinstance(ls2, int)
+                                    and 0 <= fs2 <= ls2 < len(rows))
+                    window = rows[fs2:ls2 + 1] if valid_window else None
+                else:
+                    window = rows
+                rederived = None
+                if window is not None:
+                    rederived = 0.0
+                    for i in range(len(window) - 1):
+                        rederived += (window[i][1] + window[i + 1][1]) / 2.0 \
+                            * (window[i + 1][0] - window[i][0])
                 declared_value = iv.get("value")
-                if not isinstance(declared_value, (int, float)) \
+                if rederived is None:
+                    pass
+                elif not isinstance(declared_value, (int, float)) \
+                        or isinstance(declared_value, bool) \
                         or abs(rederived - declared_value) > 1e-6:
                     v.append(Violation(
                         "7.6", f"{tag}: re-integrated the in-window sidecar "
@@ -658,13 +799,16 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                         "samples as written in the CSV (rule trapezoid-csv-v1), "
                         "the same integration that produced the headline"))
 
-            # 4.7.7: each measure-window integral must agree with ITS OWN
-            # arm's reported headline. A quantized default run measures two
-            # arms in one session, so the FP16 window links to the FP16
+            # 4.7.7: each declared integral must agree with ITS OWN arm's
+            # reported headline - for any stream. stream=measure_window is
+            # the production shape, but stream=whole_run (or an absent
+            # stream) is not an exemption: relabelling the file must not
+            # switch the headline link off. A quantized default run measures
+            # two arms in one session, so the FP16 integral links to the FP16
             # headline (fp16_energy_per_token_mj), never to the primary
             # total_energy_joules - issue #52, where the old primary-only
             # comparison flagged every valid two-arm report.
-            if iv is not None and stream == "measure_window":
+            if iv is not None:
                 declared_value = iv.get("value")
                 if isinstance(declared_value, (int, float)):
                     if fe.get("role") == "fp16_baseline":
@@ -727,13 +871,14 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
 
         fp16_windows = [
             i for i, fe in enumerate(pt.get("files") or [])
-            if fe.get("stream") == "measure_window"
-            and fe.get("role") == "fp16_baseline"]
+            if fe.get("role") == "fp16_baseline"
+            and (fe.get("stream") == "measure_window"
+                 or fe.get("integral") is not None)]
         if len(fp16_windows) > 1:
             v.append(Violation(
                 "7.7", f"power_trace.files: {len(fp16_windows)} "
-                "measure-window files claim role fp16_baseline "
-                f"(indices {', '.join(str(i) for i in fp16_windows)})",
+                "files claim role fp16_baseline with a measure-window / "
+                f"integral headline (indices {', '.join(str(i) for i in fp16_windows)})",
                 "a report carries exactly one FP16 baseline headline; two "
                 "baseline windows cannot both link to the same "
                 "fp16_energy_per_token_mj x tokens_generated figure, so "
@@ -776,19 +921,49 @@ def _parse_trace_rows(raw: bytes):
     return rows if header_seen else None
 
 
-def check_dataset_eligible(r: dict) -> list[Violation]:
+def check_dataset_eligible(r: dict, report_dir: Path | None = None) -> list[Violation]:
     """Extras beyond protocol conformance for a report to be poolable into a
     dataset release. Some level-C criteria (n >= 2 sessions, review, cross-card
     spread) are dataset-level and cannot be checked from one report; they are
-    reported as NOTES, not violations."""
+    reported as NOTES, not violations.
+
+    Presence is part of eligibility: a power_trace block naming sidecar files
+    is a claim that those CSVs travel with the report, so the files must
+    actually sit next to it (and stay inside its directory). report_dir=None
+    (a dict-only caller) cannot verify presence and is graded as unverified,
+    not as present."""
     v: list[Violation] = []
     res = r.get("results", {}) or {}
-
-    if "power_trace" not in r or not r.get("power_trace", {}).get("files"):
+    pt = r.get("power_trace") or {}
+    files = pt.get("files") or []
+    if "power_trace" not in r or not files:
         v.append(Violation(
             "5/4.4.3", "no whole-run power-trace sidecar attached",
             "RECOMMENDED by the protocol and required for dataset eligibility: "
             "the trace lets the window be re-cut post hoc without re-running"))
+    else:
+        for i, fe in enumerate(files):
+            fp = str(fe.get("file", ""))
+            tag = f"power_trace.files[{i}] ({fp or '?'})"
+            if _path_escapes_report_dir(fp):
+                v.append(Violation(
+                    "5/4.4.3", f"{tag}: the sidecar path escapes the report "
+                    "directory (absolute path or '..' segment)",
+                    "dataset eligibility certifies the evidence that travels "
+                    "with the report: reference sidecars by bare relative name"))
+            elif report_dir is None:
+                v.append(Violation(
+                    "5/4.4.3", f"{tag}: sidecar presence cannot be verified "
+                    "without the report directory",
+                    "validate the report in the directory that holds its "
+                    "sidecars (the CLI resolves the report's own directory)"))
+            elif not (report_dir / fp).is_file():
+                v.append(Violation(
+                    "5/4.4.3", f"{tag}: sidecar file {fp!r} is not present "
+                    "next to the report",
+                    "dataset eligibility requires the power-trace sidecar to "
+                    "ship with the report: copy the CSV next to energy.json "
+                    "or drop the power_trace block"))
     if r.get("measurement", {}).get("sample_rate_hz") is None:
         v.append(Violation("1.2", "achieved sample_rate_hz not recorded"))
     if res.get("basis") != "measured":
@@ -832,7 +1007,7 @@ def validate_report(report: dict, schema: dict, profile: str,
         return "schema-valid", [_fmt(x) for x in viol], notes
     if profile == "v1.1-core":
         return "protocol-conformant", [], notes
-    viol2 = check_dataset_eligible(report)
+    viol2 = check_dataset_eligible(report, report_dir)
     if viol2:
         return "protocol-conformant", [_fmt(x) for x in viol2], notes
     if profile == "dataset-eligible":

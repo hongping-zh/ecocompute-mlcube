@@ -1944,3 +1944,110 @@ def test_schema_rejects_malformed_l0_fields():
     ]:
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(report_with(bad_entry), SCHEMA)
+
+
+# --- built-in schema checker: parity with jsonschema on every keyword -------
+
+def test_builtin_checker_covers_pattern_minlength_and_the_v13_allof():
+    fixture = json.loads(
+        (REPO / "tests" / "fixtures" / "conformant-v1.1.json").read_text())
+    assert ecc._check_against_schema(fixture, SCHEMA) == []
+
+    bad = json.loads(json.dumps(fixture))
+    bad["power_trace"]["files"][0]["sha256"] = "A" * 64   # pattern is lowercase hex
+    errs = ecc._check_against_schema(bad, SCHEMA)
+    assert any("pattern" in e for e in errs), errs
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(bad, SCHEMA)
+
+    bad2 = json.loads(json.dumps(fixture))
+    bad2["provenance"] = {"code_commit": ""}
+    errs = ecc._check_against_schema(bad2, SCHEMA)
+    assert any("minLength" in e for e in errs), errs
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(bad2, SCHEMA)
+
+    # allOf/if/then: a 1.3 report without the software block is schema-invalid
+    bad3 = json.loads(json.dumps(fixture))
+    del bad3["software"]
+    errs = ecc._check_against_schema(bad3, SCHEMA)
+    assert any("software" in e for e in errs), errs
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(bad3, SCHEMA)
+
+    # JSON Schema equality: true is not 1, 1 equals 1.0
+    assert ecc._builtin_json_equal(True, 1) is False
+    assert ecc._builtin_json_equal(1, 1.0) is True
+
+    # an assertion keyword the fallback does not implement is an error
+    errs = ecc._check_against_schema({}, {"oneOf": [{"type": "object"}]})
+    assert any("does not support schema keyword" in e for e in errs), errs
+
+
+def test_builtin_checker_supports_every_keyword_the_schema_uses():
+    def walk(schema, seen):
+        if not isinstance(schema, dict):
+            return
+        for key, value in schema.items():
+            seen.add(key)
+            if key == "properties" and isinstance(value, dict):
+                for sub in value.values():
+                    walk(sub, seen)
+            elif key in ("items", "additionalProperties") and isinstance(value, dict):
+                walk(value, seen)
+            elif key == "allOf" and isinstance(value, list):
+                for sub in value:
+                    walk(sub, seen)
+            elif key in ("if", "then", "else") and isinstance(value, dict):
+                walk(value, seen)
+    seen = set()
+    walk(SCHEMA, seen)
+    keywords = seen - {"properties"}
+    # every key that is a schema keyword in this schema must be known; the
+    # only bare words seen outside keyword position are property names, which
+    # this walk never adds because it only recurses into keyword values.
+    unsupported = keywords - ecc._BUILTIN_ASSERTION_KEYWORDS - ecc._BUILTIN_ANNOTATION_KEYWORDS
+    # 'properties' values contain property names collected via the parent's
+    # set(seen) only at keyword level, so nothing extra should remain
+    assert not unsupported, unsupported
+    assert "pattern" in keywords and "allOf" in keywords and "if" in keywords
+
+
+def test_entrypoint_validate_report_builtin_without_jsonschema(monkeypatch):
+    report = json.loads((REPO / "examples" / "energy.no-gpu.json").read_text())
+    monkeypatch.setitem(sys.modules, "jsonschema", None)
+    ok, validator, detail = ecc.validate_report(report)
+    assert ok is True and validator == "builtin", (validator, detail)
+    bad = json.loads(json.dumps(report))
+    bad["scenario"] = "Server"
+    ok, validator, detail = ecc.validate_report(bad)
+    assert ok is False and validator == "builtin"
+    assert "enum" in detail or "not in" in detail, detail
+
+
+def test_entrypoint_validate_subcommand_runs_without_site_packages():
+    """`python -S entrypoint.py validate` is the in-image self-check shape:
+    no jsonschema on sys.path, validator imported from tools/."""
+    import os
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    r = subprocess.run(
+        [sys.executable, "-S", str(ENTRY), "validate",
+         str(REPO / "tests" / "fixtures" / "conformant-v1.1.json")],
+        capture_output=True, text=True, cwd=REPO, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "protocol-conformant" in r.stdout
+
+
+def test_exit_5_is_reachable_when_the_written_report_is_schema_invalid(monkeypatch):
+    valid = json.loads((REPO / "examples" / "energy.no-gpu.json").read_text())
+    monkeypatch.setattr(ecc, "run", lambda args: valid)
+    monkeypatch.setattr(sys, "argv", ["entrypoint.py", "energy_estimate", "--dry_run"])
+    with pytest.raises(SystemExit) as exc:
+        ecc.main()
+    assert exc.value.code == 0
+
+    monkeypatch.setattr(ecc, "run", lambda args: {"schema_version": "ecocompute-energy/1.3"})
+    monkeypatch.setattr(sys, "argv", ["entrypoint.py", "energy_estimate", "--dry_run"])
+    with pytest.raises(SystemExit) as exc:
+        ecc.main()
+    assert exc.value.code == 5

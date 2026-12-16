@@ -57,6 +57,50 @@ def test_doctor_main_never_tracebacks_and_exits_01(capsys):
     assert "Traceback" not in out
 
 
+def test_gpu_import_error_is_a_message_not_a_list(monkeypatch):
+    """check_gpu's contract is (status, payload): payload is a device list or
+    an error string, never an empty list - main() unpacks it as a message."""
+    monkeypatch.setitem(sys.modules, "pynvml", None)
+    status, payload = doctor.check_gpu()
+    assert status == doctor.STATUS_FAIL
+    assert isinstance(payload, str) and "pynvml" in payload
+
+
+def test_gpu_zero_devices_reports_a_message_and_exits_1(monkeypatch, capsys):
+    """NVML initialising over zero devices used to return a 3-tuple that the
+    caller unpacked as 2 -> ValueError -> 'doctor itself failed' (exit 2).
+    It must be a FAIL line plus the NOT READY summary (exit 1)."""
+    import types
+    fake = types.ModuleType("pynvml")
+    fake.NVMLError = type("NVMLError", (Exception,), {})
+    fake.nvmlInit = lambda: None
+    fake.nvmlDeviceGetCount = lambda: 0
+    monkeypatch.setitem(sys.modules, "pynvml", fake)
+
+    status, payload = doctor.check_gpu()
+    assert status == doctor.STATUS_FAIL
+    assert isinstance(payload, str) and "zero devices" in payload
+
+    code = doctor.main()
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "zero devices" in out
+    assert "doctor summary: NOT READY" in out
+    assert "doctor itself failed" not in out
+
+
+def test_gpu_empty_payload_does_not_index_an_empty_list(monkeypatch, capsys):
+    monkeypatch.setattr(doctor, "check_pynvml",
+                        lambda: (doctor.STATUS_PASS, "pynvml importable"))
+    monkeypatch.setattr(doctor, "check_gpu",
+                        lambda: (doctor.STATUS_FAIL, []))
+    code = doctor.main()
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "NOT READY" in out
+    assert "doctor itself failed" not in out
+
+
 # ------------------------------------------------------------------ demo --
 
 def test_demo_both_cases_behave():

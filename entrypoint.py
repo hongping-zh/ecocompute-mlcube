@@ -611,7 +611,7 @@ def _quantization_backend_hint(precision):
         except Exception:
             pass
         return ("bitsandbytes %s cannot run a %s kernel against torch's CUDA %s "
-                "build; install a matching pair (the image uses CUDA 12.1) and re-run"
+                "build; install a matching pair (the image uses CUDA 13.0) and re-run"
                 % (bnb_version or "?", precision, cuda or "?"))
 
 
@@ -1626,18 +1626,45 @@ SCHEMA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 _JSON_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool,
                "integer": int, "number": (int, float), "null": type(None)}
+_BUILTIN_ASSERTION_KEYWORDS = frozenset({
+    "type", "const", "enum", "minimum", "pattern", "minLength", "required",
+    "properties", "additionalProperties", "items", "allOf", "if", "then", "else"})
+_BUILTIN_ANNOTATION_KEYWORDS = frozenset({
+    "$schema", "$id", "title", "description", "default", "examples", "$comment"})
+
+
+def _builtin_json_equal(a, b):
+    """JSON Schema equality: bool is not a number (1 != true), arrays and
+    objects compare element-wise."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return (a.keys() == b.keys()
+                and all(_builtin_json_equal(a[k], b[k]) for k in a))
+    if isinstance(a, list) and isinstance(b, list):
+        return (len(a) == len(b)
+                and all(_builtin_json_equal(x, y) for x, y in zip(a, b)))
+    return type(a) is type(b) and a == b
 
 
 def _check_against_schema(node, schema, path=""):
-    """Minimal draft-07 subset check (required/type/enum/const/minimum/items/
-    additionalProperties).
+    """Dependency-free draft-07 subset check covering every construct in
+    schema/energy.schema.json: type/const/enum/minimum/pattern/minLength/
+    required/properties/additionalProperties/items/allOf/if-then-else.
 
     Only used when the `jsonschema` package is absent, so the runtime image does
-    not have to carry it: the report is still verified before we tell the user it
-    is schema-valid, just with a checker covering exactly the constructs
-    schema/energy.schema.json uses.
+    not have to carry it. An assertion keyword this checker does not implement
+    is reported as an error instead of being waved through, so extending the
+    schema can never silently relax the fallback.
     """
     errors = []
+    loc = path or "<root>"
+    unknown = set(schema) - _BUILTIN_ASSERTION_KEYWORDS - _BUILTIN_ANNOTATION_KEYWORDS
+    if unknown:
+        errors.append("%s: builtin checker does not support schema keyword(s) %s"
+                      % (loc, ", ".join(sorted(unknown))))
     types = schema.get("type")
     if types:
         names = [types] if isinstance(types, str) else list(types)
@@ -1648,17 +1675,24 @@ def _check_against_schema(node, schema, path=""):
         allowed = tuple(allowed)
         # bool is a subclass of int in Python; JSON Schema treats them as distinct.
         if not isinstance(node, allowed) or (isinstance(node, bool) and bool not in allowed):
-            return ["%s: expected %s, got %s" % (path or "<root>", types, type(node).__name__)]
-    if "const" in schema and node != schema["const"]:
+            return ["%s: expected %s, got %s" % (loc, types, type(node).__name__)]
+    if "const" in schema and not _builtin_json_equal(node, schema["const"]):
         errors.append("%s: must be %r, got %r" % (path, schema["const"], node))
-    if "enum" in schema and node not in schema["enum"]:
+    if "enum" in schema and not any(_builtin_json_equal(node, e) for e in schema["enum"]):
         errors.append("%s: %r not in %s" % (path, node, schema["enum"]))
-    if "minimum" in schema and isinstance(node, (int, float)) and node < schema["minimum"]:
+    if ("minimum" in schema and isinstance(node, (int, float))
+            and not isinstance(node, bool) and node < schema["minimum"]):
         errors.append("%s: %s below minimum %s" % (path, node, schema["minimum"]))
+    if isinstance(node, str):
+        if "minLength" in schema and len(node) < schema["minLength"]:
+            errors.append("%s: shorter than minLength %s" % (loc, schema["minLength"]))
+        if "pattern" in schema and re.search(schema["pattern"], node) is None:
+            errors.append("%s: %r does not match pattern %r"
+                          % (loc, node, schema["pattern"]))
     if isinstance(node, dict):
         for key in schema.get("required", []):
             if key not in node:
-                errors.append("%s: missing required field '%s'" % (path or "<root>", key))
+                errors.append("%s: missing required field '%s'" % (loc, key))
         properties = schema.get("properties", {})
         for key, sub in properties.items():
             if key in node:
@@ -1670,9 +1704,22 @@ def _check_against_schema(node, schema, path=""):
                 if key not in properties:
                     errors += _check_against_schema(value, extra,
                                                     "%s.%s" % (path, key) if path else key)
+        elif extra is False:
+            for key in node:
+                if key not in properties:
+                    errors.append("%s: additional property '%s' is not allowed"
+                                  % (loc, key))
     if isinstance(node, list) and isinstance(schema.get("items"), dict):
         for i, value in enumerate(node):
             errors += _check_against_schema(value, schema["items"], "%s[%d]" % (path, i))
+    for sub in schema.get("allOf", []):
+        errors += _check_against_schema(node, sub, path)
+    if "if" in schema:
+        if not _check_against_schema(node, schema["if"], path):
+            if "then" in schema:
+                errors += _check_against_schema(node, schema["then"], path)
+        elif "else" in schema:
+            errors += _check_against_schema(node, schema["else"], path)
     return errors
 
 

@@ -56,7 +56,7 @@ def test_conformant_fixture_is_dataset_eligible():
     """The re-test report carries a whole-run power trace, so the conformant
     fixture is also dataset-eligible (replication counts stay dataset-level)."""
     verdict, viol, notes = validate.validate_report(
-        load("conformant-v1.1.json"), SCHEMA, "dataset-eligible")
+        load("conformant-v1.1.json"), SCHEMA, "dataset-eligible", report_dir=FIX)
     assert verdict == "dataset-eligible", viol
     assert any("DATASET level" in n for n in notes)
 
@@ -957,3 +957,188 @@ def test_fractional_rate_below_the_floor_is_a_protocol_violation():
         assert verdict == "schema-valid", viol
         assert any("§4.1.2]" in v and f"{rate!r}, below the 10 Hz minimum" in v
                    for v in viol), viol
+
+
+# --- stream=whole_run is a provenance label, not an exemption ---------------
+
+def test_whole_run_stream_cannot_switch_off_the_rate_check(tmp_path):
+    """Relabelling a sidecar as whole_run must not skip 4.1.2: a 1 Hz trace
+    stays a 1 Hz trace whatever its stream says."""
+    rows = [(float(i), 1.5) for i in range(7)]  # 6 intervals over 6 s = 1 Hz
+    r = _conformant_l0_report(tmp_path, rows=rows)
+    fe = r["power_trace"]["files"][0]
+    fe["stream"] = "whole_run"
+    fe.pop("sample_window")
+    fe.pop("integral")
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert verdict == "schema-valid", viol
+    joined = "\n".join(viol)
+    assert "§4.1.2]" in joined and "below the 10 Hz minimum" in joined, joined
+    assert not any("4.7.5" in v for v in viol), viol
+
+
+def test_digestless_whole_run_sidecar_on_disk_is_still_rate_checked(tmp_path):
+    """A pre-L0 (no digest) whole_run entry whose CSV sits next to the report
+    is still parsed and graded: no digest must not mean no check."""
+    rows = [(float(i), 1.5) for i in range(7)]
+    r = _conformant_l0_report(tmp_path, rows=rows)
+    fe = r["power_trace"]["files"][0]
+    for key in ("sha256", "bytes", "sample_window", "integral"):
+        fe.pop(key, None)
+    fe["stream"] = "whole_run"
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    joined = "\n".join(viol)
+    assert "§4.1.2]" in joined and "below the 10 Hz minimum" in joined, joined
+    assert not any("4.7.5" in v for v in viol), viol
+
+
+def test_whole_run_integral_is_still_linked_to_the_headline(tmp_path):
+    r = _conformant_l0_report(tmp_path)
+    r["power_trace"]["files"][0]["stream"] = "whole_run"
+    r["results"]["total_energy_joules"] = 1724.855  # headline drifted
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert any("§4.7.7]" in v for v in viol), viol
+
+
+def test_whole_run_entry_with_a_consistent_integral_stays_conformant(tmp_path):
+    r = _conformant_l0_report(tmp_path)
+    r["power_trace"]["files"][0]["stream"] = "whole_run"
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert verdict == "protocol-conformant", viol
+
+
+def test_whole_run_integral_without_a_window_is_rederived_over_the_file(tmp_path):
+    r = _conformant_l0_report(tmp_path)
+    fe = r["power_trace"]["files"][0]
+    fe["stream"] = "whole_run"
+    fe.pop("sample_window")
+    fe["integral"]["value"] = 4.6  # falsified; file integrates to 0.45
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+    assert any("§4.7.6]" in v and "0.450000" in v for v in viol), viol
+
+
+# --- dataset-eligible requires the sidecars to be present -------------------
+
+def test_dataset_eligible_requires_sidecars_next_to_the_report(tmp_path):
+    r = _conformant_l0_report(tmp_path)
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "dataset-eligible", report_dir=tmp_path)
+    assert verdict == "dataset-eligible", viol
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    # a digest-carrying entry whose CSV is missing already breaks 4.7.5 in core
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "dataset-eligible", report_dir=elsewhere)
+    assert verdict == "schema-valid", viol
+    assert any("§4.7.5]" in v and "not found" in v for v in viol), viol
+    assert any("not present next to the report"
+               for v in validate.check_dataset_eligible(r, elsewhere))
+
+    # a digest-less (pre-L0) whole_run entry does not trip core 4.7.5 when the
+    # CSV is absent, so presence is decided by dataset-eligible itself
+    nod = json.loads(json.dumps(r))
+    fe = nod["power_trace"]["files"][0]
+    for key in ("sha256", "bytes", "sample_window", "integral"):
+        fe.pop(key, None)
+    fe["stream"] = "whole_run"
+    verdict, viol, _ = validate.validate_report(
+        nod, SCHEMA, "dataset-eligible", report_dir=elsewhere)
+    assert verdict == "protocol-conformant", viol
+    joined = "\n".join(viol)
+    assert "4.5/4.4.3]" in joined and "not present next to the report" in joined, joined
+
+    # a dict-only caller cannot verify presence, and gets unverified rather
+    # than a pass
+    verdict, viol, _ = validate.validate_report(nod, SCHEMA, "dataset-eligible")
+    assert verdict == "protocol-conformant", viol
+    assert any("cannot be verified without the report directory" in v
+               for v in viol), viol
+
+
+def test_dataset_eligible_rejects_an_escaping_sidecar_reference(tmp_path):
+    r = _conformant_l0_report(tmp_path)
+    r["power_trace"]["files"][0]["file"] = "../outside.csv"
+    viol = validate.check_dataset_eligible(r, tmp_path)
+    assert any("escapes the report directory" in v.text for v in viol)
+    verdict, viol_core, _ = validate.validate_report(
+        r, SCHEMA, "dataset-eligible", report_dir=tmp_path)
+    assert verdict == "schema-valid", viol_core
+    assert any("escape" in v for v in viol_core), viol_core
+
+
+def test_dataset_eligible_cli_requires_the_sidecars_next_to_the_report(tmp_path):
+    import subprocess
+    ok = subprocess.run(
+        [sys.executable, str(REPO / "tools" / "validate.py"),
+         "--profile", "dataset-eligible", str(FIX / "conformant-v1.1.json")],
+        capture_output=True, text=True)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    copied = tmp_path / "energy.json"
+    copied.write_text((FIX / "conformant-v1.1.json").read_text())
+    bad = subprocess.run(
+        [sys.executable, str(REPO / "tools" / "validate.py"),
+         "--profile", "dataset-eligible", str(copied)],
+        capture_output=True, text=True)
+    assert bad.returncode == 1, bad.stdout + bad.stderr
+    assert "not present next to the report" in (bad.stdout + bad.stderr)
+
+
+# --- the validator must work with no jsonschema installed -------------------
+
+def test_validator_falls_back_to_the_builtin_checker_without_jsonschema(monkeypatch):
+    monkeypatch.setattr(validate, "jsonschema", None)
+    verdict, viol, _ = validate.validate_report(
+        load("conformant-v1.1.json"), SCHEMA, "v1.1-core", report_dir=FIX)
+    assert verdict == "protocol-conformant", viol
+
+    bad = load("conformant-v1.1.json")
+    bad["power_trace"]["files"][0]["sha256"] = "not-a-digest"
+    verdict, viol, _ = validate.validate_report(bad, SCHEMA, "v1.1-core")
+    assert verdict == "schema-invalid"
+    assert any("pattern" in v for v in viol), viol
+
+    bad2 = load("conformant-v1.1.json")
+    bad2["provenance"] = {"code_commit": ""}
+    verdict, viol, _ = validate.validate_report(bad2, SCHEMA, "v1.1-core")
+    assert verdict == "schema-invalid"
+    assert any("minLength" in v for v in viol), viol
+
+    bad3 = load("conformant-v1.1.json")
+    del bad3["software"]
+    verdict, viol, _ = validate.validate_report(bad3, SCHEMA, "v1.1-core")
+    assert verdict == "schema-invalid"
+    assert any("software" in v for v in viol), viol
+
+    # unknown assertion keywords are refused, never waved through
+    errs = validate._builtin_schema_errors({}, {"oneOf": [{"type": "object"}]})
+    assert any("does not support schema keyword" in e for e in errs), errs
+
+
+def test_standalone_validator_cli_runs_without_site_packages(tmp_path):
+    """`python -S tools/validate.py` has no jsonschema at all; the CLI must
+    still grade reports with the built-in checker."""
+    import os
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    ok = subprocess.run(
+        [sys.executable, "-S", str(REPO / "tools" / "validate.py"),
+         str(FIX / "conformant-v1.1.json")],
+        capture_output=True, text=True, env=env)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "protocol-conformant" in (ok.stdout + ok.stderr)
+
+    bad = json.loads((FIX / "conformant-v1.1.json").read_text())
+    bad["power_trace"]["files"][0]["sha256"] = "XYZ"
+    p = tmp_path / "bad.json"
+    p.write_text(json.dumps(bad))
+    r = subprocess.run(
+        [sys.executable, "-S", str(REPO / "tools" / "validate.py"), str(p)],
+        capture_output=True, text=True, env=env)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "pattern" in (r.stdout + r.stderr)

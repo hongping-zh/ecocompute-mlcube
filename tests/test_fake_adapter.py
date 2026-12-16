@@ -168,17 +168,20 @@ def test_cross_engine_run_rejected_for_dataset_eligible():
     r["workload"]["precision"] = "FP16"
     r["engine"] = {"name": "llama.cpp", "version": "b4325",
                    "model_format": "gguf-f16"}
-    verdict, viol, _ = validate.validate_report(r, SCHEMA, "dataset-eligible")
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "dataset-eligible",
+                                                report_dir=FIX)
     assert verdict == "protocol-conformant"         # valid measurement...
     joined = "\n".join(viol)
     assert "engine-relative" in joined              # ...but not poolable
 
 
 def test_reference_engine_engine_block_changes_nothing():
-    base = validate.validate_report(_base_report(), SCHEMA, "dataset-eligible")
+    base = validate.validate_report(_base_report(), SCHEMA, "dataset-eligible",
+                                    report_dir=FIX)
     r = _base_report()
     r["engine"] = {"name": "transformers", "version": "4.46.3"}
-    withblock = validate.validate_report(r, SCHEMA, "dataset-eligible")
+    withblock = validate.validate_report(r, SCHEMA, "dataset-eligible",
+                                         report_dir=FIX)
     assert base[0] == withblock[0] == "dataset-eligible"
     assert base[1] == withblock[1]                  # no new violations either
 
