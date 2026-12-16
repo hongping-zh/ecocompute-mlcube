@@ -22,7 +22,7 @@ python3 entrypoint.py energy_estimate --dry_run \
     --output_dir workspace/outputs
 ```
 
-> The no-GPU example is schema 1.4 (`ecocompute-energy/1.4`) and records the
+> The no-GPU example is schema 1.5 (`ecocompute-energy/1.5`) and records the
 > effective `workload.params_b` (1.1) alongside software versions. Under
 > `--profile v1.1-core` its only violation is the honest §4.1.4 one
 > (`results.basis` is interpolated, not measured): a non-measured report is
@@ -34,7 +34,8 @@ python3 entrypoint.py energy_estimate --dry_run \
 > `total_energy_joules`, `avg_power_watts`, and `throughput_tokens_per_s` fields
 > are filled from direct NVML sampling.
 >
-> It is schema 1.4 (`ecocompute-energy/1.4`) and names two **synthetic**
+> It is schema 1.5 (`ecocompute-energy/1.5`), carries an explicit `engine`
+> block, `measurement.integration` and dropped-sample counts, and names two **synthetic**
 > full-L0 `measure_window` sidecars shipped next to it —
 > [`power_trace_measure.csv`](power_trace_measure.csv) and
 > [`power_trace_fp16_measure.csv`](power_trace_fp16_measure.csv) — so the

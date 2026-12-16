@@ -1,5 +1,5 @@
 {
-  "schema_version": "ecocompute-energy/1.4",
+  "schema_version": "ecocompute-energy/1.5",
   "benchmark": "ecocompute-energy-methodology",
   "follows_mlcommons_energy_reporting_conventions": true,
   "certified_benchmark_result": false,
@@ -28,7 +28,23 @@
     "tokens_per_run": 256,
     "iterations": 10,
     "warmup": 2,
-    "iterations_note": "Decode iterations within one run, not independent trials: a single report is n=1 however high this is."
+    "iterations_note": "Decode iterations within one run, not independent trials: a single report is n=1 however high this is.",
+    "integration": {
+      "method": "trapezoid",
+      "clock": "monotonic",
+      "edge_policy": "no-extrapolation"
+    }
+  },
+  "engine": {
+    "name": "transformers",
+    "version": "4.57.6",
+    "backend": "cuda",
+    "model_format": "hf-safetensors",
+    "tokenizer": {
+      "source": "hf",
+      "verified_against_hf": true
+    },
+    "sync": "torch.cuda.synchronize"
   },
   "software": {
     "python": "3.12.3",
@@ -138,7 +154,9 @@
     "vs_fp16_energy_pct": 11.3,
     "avg_power_watts": 421.0,
     "throughput_tokens_per_s": 111.8,
+    "dropped_samples": 0,
     "basis": "measured",
+    "fp16_dropped_samples": 0,
     "note": "ILLUSTRATIVE synthetic values, provided only to document the measured-path output format. Numbers are not from a real run."
   },
   "quality": {

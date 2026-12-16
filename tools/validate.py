@@ -7,21 +7,39 @@ cross-field semantics ("an NF4 report must carry a same-session FP16 baseline",
 block must be present and honest"). Those are Protocol v1.1 MUSTs, and this
 tool checks them.
 
-Schema 1.4 (r12) keeps conformance reserved for measured reports and makes the
-evidence behind a measured headline non-optional: a measured report that
-carries a power_trace block must ship a verifiable full-L0 measure-window
-sidecar per arm (stream=measure_window with sha256, bytes, sample_window and
-integral) — relabelling the stream or dropping an L0 field cannot switch the
-4.7.7/4.1.2 checks off. dataset-eligible additionally verifies each sidecar's
-digest and byte count on disk and requires the same per-arm L0 targets. The
-semantic checks also grade power/throughput consistency (4.7.9), thermal peak
-sanity (4.6.5), engine.model_format against workload.precision (4.3.2) and the
-quality block's arithmetic (4.5.5).
+Schema 1.5 (r13) adds the measured-report field contract: results.dropped_samples
+(and fp16_dropped_samples when an FP16 baseline is claimed, compared with the
+same-role stream=measure_window sidecar when a power_trace block is present),
+an explicit engine block (name/version/model_format) on measured reports,
+positive workload.params_b, non-empty measurement.window_note, the
+software.matches_reference_pins verdict, and optional measurement.integration
+/ results.n_sessions / results.n_cards fields. These new MUSTs are
+version-gated to 1.5 so schema 1.2/1.3/1.4 reports keep their old expectations;
+when older reports carry those fields, their arithmetic/consistency checks
+still apply. Schema 1.4 (r12) keeps conformance reserved for measured reports
+and makes the evidence behind a measured headline non-optional: a measured
+report that carries a power_trace block must ship a verifiable full-L0
+measure-window sidecar per arm (stream=measure_window with sha256, bytes,
+sample_window and integral) — relabelling the stream or dropping an L0 field
+cannot switch the 4.7.7/4.1.2 checks off. dataset-eligible additionally
+verifies each sidecar's digest and byte count on disk and requires the same
+per-arm L0 targets. The semantic checks also grade power/throughput
+consistency (4.7.9), thermal peak sanity (4.6.5), engine.model_format against
+workload.precision (4.3.2) and the quality block's arithmetic (4.5.5).
+
+D1 (non-measured rung): a report is measured only when results.basis is
+"measured" AND measurement_source is "direct-nvml". Every other combination is
+non-measured and v1.1-core reports only the 4.1.4 provenance root cause (plus
+the 5.2 1.0 version floor when applicable); measured-only checks do not
+cascade onto dry-run / no-GPU / fallback reports. R0 is schema validity alone;
+R1 (v1.1-core) applies to measured reports only; R2 (dataset-eligible) adds the
+reference engine and verifiable L0 sidecars. dataset-eligible is not a Level C
+certificate (Level C's environment block is a future schema and n>=3 sessions
+or >=2 cards remain dataset-level criteria).
 
 Batch-0 tightening (post-r12): a non-measured report is schema-valid at best
 and v1.1-core reports only the provenance root cause (4.1.4) instead of
-cascading measured-only gaps; arithmetic over fields the report actually
-carries is still graded. A measured report must also record a non-empty
+cascading measured-only gaps. A measured report must also record a non-empty
 measurement.window_note (4.4.2), a positive workload.params_b (4.5.1), and
 the software.matches_reference_pins verdict (4.5.3; false requires a non-empty
 differs_from_reference_pins and comparability_note). thermal.mode=steady with
@@ -101,6 +119,28 @@ def _is_pos(x) -> bool:
     return _is_num(x) and x > 0
 
 
+def _is_nonneg_int(x) -> bool:
+    """Integer-valued JSON number >= 0 (bool is not a number)."""
+    return (_is_num(x) and float(x).is_integer() and x >= 0)
+
+
+def _claims_fp16(r: dict, files=None) -> bool:
+    """True when the report claims a same-session FP16 baseline: a quantized
+    precision with an FP16 headline/vs-FP16 field or an fp16_baseline sidecar."""
+    res = r.get("results", {}) or {}
+    w = r.get("workload", {}) or {}
+    if w.get("precision") == "FP16":
+        return False
+    if files is None:
+        files = ((r.get("power_trace") or {}).get("files") or [])
+    return (
+        res.get("fp16_energy_per_token_mj") is not None
+        or res.get("vs_fp16_energy_pct") is not None
+        or any(isinstance(fe, dict) and fe.get("role") == "fp16_baseline"
+               for fe in files or [])
+    )
+
+
 _L0_KEYS = ("sha256", "bytes", "sample_window", "integral")
 
 
@@ -117,16 +157,8 @@ def _required_l0_roles(r, files) -> list:
     with a full-L0 measure-window sidecar: always the primary arm, plus the
     FP16 baseline whenever the report claims one (precision is not FP16 and
     an FP16 headline field or an fp16_baseline entry is present)."""
-    res = r.get("results", {}) or {}
-    w = r.get("workload", {}) or {}
     roles = ["primary"]
-    precision = w.get("precision")
-    claims_fp16 = (
-        res.get("fp16_energy_per_token_mj") is not None
-        or res.get("vs_fp16_energy_pct") is not None
-        or any(isinstance(fe, dict) and fe.get("role") == "fp16_baseline"
-               for fe in files or []))
-    if precision != "FP16" and claims_fp16:
+    if _claims_fp16(r, files):
         roles.append("fp16_baseline")
     return roles
 
@@ -144,8 +176,9 @@ def _foreign_model_format(fmt_norm: str):
 _JSON_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool,
                "integer": int, "number": (int, float), "null": type(None)}
 _BUILTIN_ASSERTION_KEYWORDS = frozenset({
-    "type", "const", "enum", "minimum", "pattern", "minLength", "required",
-    "properties", "additionalProperties", "items", "allOf", "if", "then", "else"})
+    "type", "const", "enum", "minimum", "exclusiveMinimum", "pattern",
+    "minLength", "required", "properties", "additionalProperties", "items",
+    "allOf", "if", "then", "else"})
 _BUILTIN_ANNOTATION_KEYWORDS = frozenset({
     "$schema", "$id", "title", "description", "default", "examples", "$comment"})
 
@@ -168,8 +201,9 @@ def _builtin_json_equal(a, b):
 
 def _builtin_schema_errors(node, schema, path="") -> list[str]:
     """Dependency-free draft-07 subset check covering every construct in
-    schema/energy.schema.json: type/const/enum/minimum/pattern/minLength/
-    required/properties/additionalProperties/items/allOf/if-then-else.
+    schema/energy.schema.json: type/const/enum/minimum/exclusiveMinimum/
+    pattern/minLength/required/properties/additionalProperties/items/allOf/
+    if-then-else.
 
     Mirrors entrypoint._check_against_schema so the standalone validator (and
     the validator inside the container image, which ships no jsonschema) grade
@@ -200,6 +234,11 @@ def _builtin_schema_errors(node, schema, path="") -> list[str]:
     if ("minimum" in schema and isinstance(node, (int, float))
             and not isinstance(node, bool) and node < schema["minimum"]):
         errors.append("%s: %s below minimum %s" % (path, node, schema["minimum"]))
+    if ("exclusiveMinimum" in schema and isinstance(node, (int, float))
+            and not isinstance(node, bool)
+            and not node > schema["exclusiveMinimum"]):
+        errors.append("%s: %s must be greater than exclusiveMinimum %s"
+                      % (path, node, schema["exclusiveMinimum"]))
     if isinstance(node, str):
         if "minLength" in schema and len(node) < schema["minLength"]:
             errors.append("%s: shorter than minLength %s" % (loc, schema["minLength"]))
@@ -264,11 +303,24 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
     arm order, iterations, ...) cannot be verified against it - it is
     schema-valid, never protocol-conformant. Honest failure states
     (steady_state_reached: false, thermal basis: unavailable) are still
-    valid; a results.basis other than measured is not protocol-conformant.
-    Provenance is two-way (measured <-> direct-nvml), and arithmetic checks
-    on fields the report carries are never gated on that label.
+    valid. A report is measured iff results.basis == 'measured' AND
+    measurement_source == 'direct-nvml' (D1); every other combination is
+    non-measured and reports only its 4.1.4 provenance root cause here (R0:
+    schema-valid). R1 conformance is reserved for measured reports; arithmetic
+    checks on measured fields are not switchable by the provenance label.
 
-    Schema 1.4 (r12): a measured report with a power_trace block must carry a
+    Schema 1.5 (r13) measured-report MUSTs (version-gated): results.dropped_samples
+    and, when an FP16 baseline is claimed, fp16_dropped_samples (compared with
+    a same-role stream=measure_window sidecar when present, never with the
+    whole_run tracer); explicit engine.name/version/model_format; positive
+    workload.params_b; non-empty measurement.window_note; software with the
+    matches_reference_pins verdict; optional measurement.integration and
+    results.n_sessions/n_cards values checked when present. Non-transformers
+    engines are not judged against the torch/transformers/bitsandbytes package
+    set. Older 1.2/1.3/1.4 reports do not acquire the new missing-field
+    violations; contradictions in fields they do carry are still graded.
+
+    Schema 1.3/1.4: a measured report with a power_trace block must carry a
     full-L0 measure_window sidecar per arm (primary, plus fp16_baseline when
     an FP16 baseline is claimed); relabelling stream=whole_run or dropping an
     L0 field is a violation, not an exemption. Also graded: 4.7.9
@@ -293,7 +345,10 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
     basis = res.get("basis")
     src = r.get("measurement_source", "")
     precision = w.get("precision")
-    measured_claim = basis == "measured" or src == "direct-nvml"
+    is_15 = sv == "ecocompute-energy/1.5"
+    eng_raw = r.get("engine")
+    eng = eng_raw if isinstance(eng_raw, dict) else {}
+    measured_claim = basis == "measured" and src == "direct-nvml"
 
     # --- 4.5.2 version floor: conformance is defined against 1.2+ ---
     if sv == "ecocompute-energy/1.0":
@@ -326,22 +381,27 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
             "direct-nvml)",
             "a report that fell back to dataset-derived values must name the "
             "fallback and is schema-valid at best, never protocol-conformant"))
-    if measured_claim:
-        method = str(m.get("method") or "")
-        if "nvml" not in method.lower():
-            v.append(Violation(
-                "1.1", f"measurement.method is {m.get('method')!r}; a measured "
-                "report MUST record NVML on-device GPU-package power sampling",
-                "any non-NVML method (TDP math, vendor tools, wall meter) "
-                "MUST NOT back a basis: measured claim"))
-        rate = m.get("sample_rate_hz")
-        if rate is not None and rate < 10:
-            v.append(Violation(
-                "1.2", f"sample_rate_hz is {rate!r}, below the 10 Hz minimum",
-                "the report MUST record the ACHIEVED rate, and it MUST be >= 10 Hz"))
+    if not measured_claim:
+        # D1: R0 is schema validity alone. Non-measured reports stop at the
+        # provenance root cause (plus the 5.2 version floor when applicable);
+        # measured-only MUSTs (window_note, software, thermal, arm order,
+        # params_b, dropped_samples, ...) must not cascade onto them.
+        return v
+    method = str(m.get("method") or "")
+    if "nvml" not in method.lower():
+        v.append(Violation(
+            "1.1", f"measurement.method is {m.get('method')!r}; a measured "
+            "report MUST record NVML on-device GPU-package power sampling",
+            "any non-NVML method (TDP math, vendor tools, wall meter) "
+            "MUST NOT back a basis: measured claim"))
+    rate = m.get("sample_rate_hz")
+    if rate is not None and rate < 10:
+        v.append(Violation(
+            "1.2", f"sample_rate_hz is {rate!r}, below the 10 Hz minimum",
+            "the report MUST record the ACHIEVED rate, and it MUST be >= 10 Hz"))
 
     # --- 4.2 Baseline: EVERY non-FP16 precision, not just NF4/INT8 ---
-    if precision != "FP16" and measured_claim:
+    if precision != "FP16":
         if res.get("vs_fp16_energy_pct") is None or res.get("fp16_energy_per_token_mj") is None:
             v.append(Violation(
                 "2.1", f"{precision or 'quantized'} measured report lacks the "
@@ -521,7 +581,6 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
     # --- 4.3 Engine identity (schema 1.3-r6): no relabelling ---
     # NF4/INT8 mean bitsandbytes quantization in the transformers reference
     # stack. A foreign engine (llama.cpp GGUF, ...) must not borrow them.
-    eng = r.get("engine") or {}
     eng_name = str(eng.get("name") or "").strip().lower()
     if eng and eng_name != "transformers" and precision in ("NF4", "INT8"):
         v.append(Violation(
@@ -529,6 +588,34 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
             f"{precision!r}: NF4/INT8 are bitsandbytes reference-stack labels",
             "record the honest artifact in engine.model_format; relabelling a "
             "foreign format (e.g. GGUF Q4_K_M as NF4) must not pass validation"))
+    # D3: schema 1.5 measured reports name their engine explicitly; legacy
+    # reports may omit it (absent = transformers reference). Any non-reference
+    # engine must carry its own honest identity and artifact format.
+    if is_15:
+        if not eng:
+            v.append(Violation(
+                "5.1", "engine block missing on a schema 1.5 measured report",
+                "4.5.1: record engine.name, engine.version and "
+                "engine.model_format so the runtime/engine identity travels "
+                "with the measurement"))
+        else:
+            for field in ("name", "version", "model_format"):
+                val = eng.get(field)
+                if not isinstance(val, str) or not val.strip():
+                    v.append(Violation(
+                        "5.1", f"engine.{field} missing or empty on a schema 1.5 "
+                        "measured report",
+                        "4.5.1: record engine.name, engine.version and "
+                        "engine.model_format"))
+    elif eng and eng_name != "transformers":
+        for field in ("name", "version", "model_format"):
+            val = eng.get(field)
+            if not isinstance(val, str) or not val.strip():
+                v.append(Violation(
+                    "5.1", f"engine.{field} missing or empty for a "
+                    "non-transformers engine",
+                    "record the engine's own name, version and honest "
+                    "model_format (docs/backends.md)"))
     # engine.model_format is the honest artifact record: when present it must
     # not contradict workload.precision either (schema 1.4 / r12). A GGUF /
     # GPTQ / AWQ / FP8 artifact is never NF4 or INT8 bitsandbytes, and NF4 is
@@ -579,15 +666,62 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                 "4.1", f"measurement.window is {win!r}; protocol core is the "
                 "generation window (model load, quantization and warm-up excluded)"))
         wn = m.get("window_note")
-        if not isinstance(wn, str) or not wn.strip():
+        if is_15:
+            if not isinstance(wn, str) or not wn.strip():
+                v.append(Violation(
+                    "4.2", "measurement.window_note missing on a measured report",
+                    "4.4.2: the window definition MUST travel with every energy "
+                    "claim; record measurement.window_note"))
+        integ = m.get("integration")
+        if integ is not None:
+            if not isinstance(integ, dict):
+                v.append(Violation(
+                    "4.2", f"measurement.integration is {integ!r}, must be an object",
+                    "4.1.5: record method:'trapezoid', clock:'monotonic', "
+                    "edge_policy:'no-extrapolation'"))
+            else:
+                for field, expected in (
+                        ("method", "trapezoid"),
+                        ("clock", "monotonic"),
+                        ("edge_policy", "no-extrapolation")):
+                    if integ.get(field) != expected:
+                        v.append(Violation(
+                            "4.2", f"measurement.integration.{field} is "
+                            f"{integ.get(field)!r}; expected {expected!r}",
+                            "the integration rule is fixed: trapezoid over the "
+                            "in-window samples, monotonic clock, no edge "
+                            "extrapolation"))
+
+    # --- 4.1.7 dropped-sample reporting (schema 1.5) ---
+    if is_15:
+        ds = res.get("dropped_samples")
+        if not _is_nonneg_int(ds):
             v.append(Violation(
-                "4.2", "measurement.window_note missing on a measured report",
-                "4.4.2: the window definition MUST travel with every energy "
-                "claim; record measurement.window_note"))
+                "1.7", f"results.dropped_samples is {ds!r} on a schema 1.5 "
+                "measured report",
+                "4.1.7: count and report dropped samples as an integer >= 0"))
+        if _claims_fp16(r):
+            fds = res.get("fp16_dropped_samples")
+            if not _is_nonneg_int(fds):
+                v.append(Violation(
+                    "1.7", f"results.fp16_dropped_samples is {fds!r} on a "
+                    "schema 1.5 measured report that claims an FP16 baseline",
+                    "4.1.7: count and report the baseline arm's dropped "
+                    "samples as an integer >= 0"))
+    # Optional replication counts (schema 1.5): when recorded, they must be
+    # positive integers. Dataset-level verification remains outside this tool.
+    for field in ("n_sessions", "n_cards"):
+        if field in res:
+            val = res.get(field)
+            if not (_is_num(val) and float(val).is_integer() and val >= 1):
+                v.append(Violation(
+                    "7.3", f"results.{field} is {val!r}; must be a positive integer",
+                    "4.7.3: record the replication count when it is known; a "
+                    "single-run report is n=1"))
 
     # --- 4.5 Report contents ---
     pb = w.get("params_b")
-    if measured_claim:
+    if is_15:
         if not _is_pos(pb):
             v.append(Violation(
                 "5.1", f"workload.params_b is {pb!r} on a measured report",
@@ -600,6 +734,7 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
             "when recorded, params_b must be a positive number (or null when "
             "the model size is not declared)"))
     pkgs = sw.get("packages", {}) or {}
+    ref_engine = (not eng_name) or eng_name == "transformers"
     missing_pkg = [p for p in ("torch", "transformers", "bitsandbytes")
                    if not pkgs.get(p)]
     if measured_claim:
@@ -610,22 +745,29 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
         else:
             if not sw.get("python"):
                 v.append(Violation("5.1", "software.python missing"))
-            if missing_pkg:
+            if ref_engine:
+                if missing_pkg:
+                    v.append(Violation(
+                        "5.1", f"software.packages missing: {', '.join(missing_pkg)}",
+                        "quantization kernels change between releases; two reports are "
+                        "only comparable when these agree"))
+            elif not pkgs:
                 v.append(Violation(
-                    "5.1", f"software.packages missing: {', '.join(missing_pkg)}",
-                    "quantization kernels change between releases; two reports are "
-                    "only comparable when these agree"))
+                    "5.1", "software.packages missing on a measured report",
+                    "record the version set actually used by the non-reference "
+                    "engine; the reference stack's package list does not apply"))
             if not sw.get("nvidia_driver"):
                 v.append(Violation("5.1", "software.nvidia_driver missing"))
         if sw:
             mrp = sw.get("matches_reference_pins")
             if not isinstance(mrp, bool):
-                v.append(Violation(
-                    "5.3", "software.matches_reference_pins missing on a "
-                    "measured report",
-                    "4.5.3: a measured report MUST record whether its stack "
-                    "matches the reference pins; a non-pin stack must be "
-                    "flagged as not directly comparable"))
+                if is_15:
+                    v.append(Violation(
+                        "5.3", "software.matches_reference_pins missing on a "
+                        "measured report",
+                        "4.5.3: a measured report MUST record whether its stack "
+                        "matches the reference pins; a non-pin stack must be "
+                        "flagged as not directly comparable"))
             elif mrp is False:
                 diffs = sw.get("differs_from_reference_pins")
                 if not (isinstance(diffs, list) and diffs and all(
@@ -945,6 +1087,32 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
     # is the cross-field semantics a single-file schema cannot express.
     pt = r.get("power_trace") or {}
     if pt:
+        if is_15:
+            # D2: compare the headline drop counts with the same-role
+            # measure_window stream only. The whole-run tracer is a separate,
+            # unsynchronized sampler and must never be used for this check.
+            for i, fe in enumerate(pt.get("files") or []):
+                if not isinstance(fe, dict) or fe.get("stream") != "measure_window":
+                    continue
+                role = fe.get("role")
+                if role == "primary":
+                    key = "dropped_samples"
+                elif role == "fp16_baseline":
+                    key = "fp16_dropped_samples"
+                else:
+                    continue
+                declared_drop = res.get(key)
+                sidecar_drop = fe.get("dropped_samples")
+                if (_is_nonneg_int(declared_drop)
+                        and _is_nonneg_int(sidecar_drop)
+                        and declared_drop != sidecar_drop):
+                    v.append(Violation(
+                        "1.7", f"power_trace.files[{i}]: measure_window "
+                        f"dropped_samples {sidecar_drop!r} does not match "
+                        f"results.{key} {declared_drop!r} for role {role!r}",
+                        "4.1.7: the report-level drop count must match the "
+                        "measurement-window stream it summarizes; the "
+                        "whole_run tracer is a separate sampler"))
         l0r = pt.get("l0_revision")
         # Schema 1.4 (r12): a measured report that carries a power_trace
         # block must ship a full-L0 measure-window sidecar per arm. The
@@ -1331,9 +1499,16 @@ def check_protocol_warnings(r: dict) -> list[str]:
 
 def check_dataset_eligible(r: dict, report_dir: Path | None = None) -> list[Violation]:
     """Extras beyond protocol conformance for a report to be poolable into a
-    dataset release. Some level-C criteria (n >= 2 sessions, review, cross-card
-    spread) are dataset-level and cannot be checked from one report; they are
-    reported as NOTES, not violations.
+    dataset release: measured + direct-NVML provenance (enforced by the core
+    profile), the reference engine class (transformers), and verifiable L0
+    measure-window sidecars present next to the report.
+
+    This is NOT a Level C certificate. Level C's environment block is a draft /
+    future schema and is not implemented here, and the replication thresholds
+    (n >= 3 independent sessions or >= 2 physical cards, review, cross-card
+    spread) are dataset-level criteria: they cannot be checked from a single
+    report and are reported as NOTES, not violations. n_sessions/n_cards on a
+    report are optional replication counts, not dataset certification.
 
     Presence is part of eligibility: a power_trace block naming sidecar files
     is a claim that those CSVs travel with the report, so the files must
@@ -1437,8 +1612,11 @@ def check_dataset_eligible(r: dict, report_dir: Path | None = None) -> list[Viol
 
 
 DATASET_NOTES = [
-    "n >= 2 independent sessions per configuration (and n_card when > 1 card) "
-    "is verified at the DATASET level (build CSV + review), not per report",
+    "dataset-eligible is not Level C: the environment block is a draft / "
+    "future schema and is not enforced by this tool",
+    "n >= 3 independent sessions or >= 2 physical cards (Level C), replication "
+    "counts and cross-card spread are verified at the DATASET level (build CSV "
+    "+ review), not per report",
     "maintainer review happens before a report enters a release; this tool "
     "cannot check it",
 ]

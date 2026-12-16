@@ -38,7 +38,7 @@ import threading
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = "ecocompute-energy/1.4"
+SCHEMA_VERSION = "ecocompute-energy/1.5"
 # 1.1 added the optional `quality` block; 1.2 (protocol 1.1) added `thermal`;
 # 1.3 adds the optional `power_trace` block: raw NVML sidecar samples covering
 # the whole run, so the measurement window can be re-cut post hoc.
@@ -47,6 +47,11 @@ SCHEMA_VERSION = "ecocompute-energy/1.4"
 # the validator grades full-L0 per-arm targets, dataset sidecar digests,
 # power/throughput consistency, thermal-peak sanity, engine.model_format and
 # the quality block; 1.3 reports remain valid.
+# 1.5 (r13) makes the measured-report contract explicit: results.dropped_samples
+# (and fp16_dropped_samples with an FP16 baseline), an explicit reference
+# engine block, positive workload.params_b, non-empty measurement.window_note,
+# the software.matches_reference_pins verdict and measurement.integration;
+# schema 1.2/1.3/1.4 reports remain valid.
 # 1.3-r7 (L0 verifiability, 2026-11): each sidecar file gains sha256 + bytes;
 # the dedicated generation-window sampler dumps its own stream=measure_window
 # CSV whose integral re-derives total_energy_joules bit-for-bit (timestamps
@@ -1563,19 +1568,39 @@ def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
             "tokens_per_run x batch_size new tokens in total (see tokens_generated); "
             "energy_per_token_mj is amortized over the total"
         )
+    reference_engine = {
+        "name": "transformers",
+        "version": (_pkg_version("transformers")
+                    or (report["software"].get("packages") or {}).get(
+                        "transformers")
+                    or "unavailable"),
+        "backend": "cuda",
+        "model_format": "hf-safetensors",
+        "tokenizer": {"source": "hf", "verified_against_hf": True},
+        "sync": "torch.cuda.synchronize",
+    }
     if measured:
         report["measurement_source"] = "direct-nvml"
+        report["measurement"]["integration"] = {
+            "method": "trapezoid",
+            "clock": "monotonic",
+            "edge_policy": "no-extrapolation",
+        }
+        report["engine"] = reference_engine
         report["results"] = {
             "total_energy_joules": measured["total_energy_joules"],
             "tokens_generated": measured["tokens_generated"],
             "energy_per_token_mj": measured["energy_per_token_mj"],
             "avg_power_watts": measured["avg_power_watts"],
             "throughput_tokens_per_s": measured["throughput_tokens_per_s"],
+            "dropped_samples": measured.get("dropped_samples"),
             "basis": "measured",
         }
         if fp16_measured and measured["energy_per_token_mj"]:
             base = fp16_measured["energy_per_token_mj"]
             report["results"]["fp16_energy_per_token_mj"] = base
+            report["results"]["fp16_dropped_samples"] = fp16_measured.get(
+                "dropped_samples")
             # Keep the FP16 arm's two components, not just its product: with
             # both arms' power and throughput the delta can be re-derived as
             # (P_q/P_fp16) * (T_fp16/T_q) - 1 and read as a power effect vs a
@@ -1698,8 +1723,9 @@ SCHEMA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 _JSON_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool,
                "integer": int, "number": (int, float), "null": type(None)}
 _BUILTIN_ASSERTION_KEYWORDS = frozenset({
-    "type", "const", "enum", "minimum", "pattern", "minLength", "required",
-    "properties", "additionalProperties", "items", "allOf", "if", "then", "else"})
+    "type", "const", "enum", "minimum", "exclusiveMinimum", "pattern",
+    "minLength", "required", "properties", "additionalProperties", "items",
+    "allOf", "if", "then", "else"})
 _BUILTIN_ANNOTATION_KEYWORDS = frozenset({
     "$schema", "$id", "title", "description", "default", "examples", "$comment"})
 
@@ -1722,8 +1748,9 @@ def _builtin_json_equal(a, b):
 
 def _check_against_schema(node, schema, path=""):
     """Dependency-free draft-07 subset check covering every construct in
-    schema/energy.schema.json: type/const/enum/minimum/pattern/minLength/
-    required/properties/additionalProperties/items/allOf/if-then-else.
+    schema/energy.schema.json: type/const/enum/minimum/exclusiveMinimum/
+    pattern/minLength/required/properties/additionalProperties/items/allOf/
+    if-then-else.
 
     Only used when the `jsonschema` package is absent, so the runtime image does
     not have to carry it. An assertion keyword this checker does not implement
@@ -1754,6 +1781,11 @@ def _check_against_schema(node, schema, path=""):
     if ("minimum" in schema and isinstance(node, (int, float))
             and not isinstance(node, bool) and node < schema["minimum"]):
         errors.append("%s: %s below minimum %s" % (path, node, schema["minimum"]))
+    if ("exclusiveMinimum" in schema and isinstance(node, (int, float))
+            and not isinstance(node, bool)
+            and not node > schema["exclusiveMinimum"]):
+        errors.append("%s: %s must be greater than exclusiveMinimum %s"
+                      % (path, node, schema["exclusiveMinimum"]))
     if isinstance(node, str):
         if "minLength" in schema and len(node) < schema["minLength"]:
             errors.append("%s: shorter than minLength %s" % (loc, schema["minLength"]))

@@ -45,8 +45,8 @@ Download the script from an immutable release, verify checksum, then run:
 
 ```bash
 # Download
-curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r12/quickstart.sh
-curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r12/SHA256SUMS
+curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.5-r13/quickstart.sh
+curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.5-r13/SHA256SUMS
 
 # Verify
 sha256sum -c SHA256SUMS

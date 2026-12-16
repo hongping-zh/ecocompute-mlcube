@@ -2,13 +2,93 @@
 
 Release history of the ecocompute-energy MLCube. Tags follow the schema
 version plus a release counter (`schema-1.3-r1` … `schema-1.3-r11`, then
-`schema-1.4-r12`); the in-report `l0_revision` field tracks the L0 sampler
-revision separately (e.g. the r6 release shipped `1.3-r7` L0 fields; the
-r7 tag carries them forward).
+`schema-1.4-r12`, `schema-1.5-r13`); the in-report `l0_revision` field tracks
+the L0 sampler revision separately (e.g. the r6 release shipped `1.3-r7` L0
+fields; the r7 tag carries them forward).
 
 Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
+
+## schema-1.5-r13 (2026-12-16)
+
+Release over r12: schema 1.5 makes the measured-report contract explicit and
+the validator stops cascading measured-only gaps onto non-measured reports.
+This branch is release preparation for `schema-1.5-r13`: pointers are moved to
+the new tag and the schema/validator pins below are final, while the container
+image digest remains the r12 build until the r13 image is built and pinned in a
+follow-up commit (do not treat the old digest as the r13 image).
+
+- **Schema 1.5 (`ecocompute-energy/1.5`).** The `schema_version` enum gains
+  `ecocompute-energy/1.5`; 1.2/1.3/1.4 reports remain valid. On a 1.5 measured
+  report, conditional rules require `software.matches_reference_pins`
+  (boolean), an explicit `engine` with non-empty `name`, `version` and
+  `model_format`, positive `workload.params_b` (number, exclusive minimum 0),
+  non-empty `measurement.window_note`, and `results.dropped_samples`
+  (integer ≥ 0). An NF4/INT8/Q4_0 measured report that claims an FP16 baseline
+  via a numeric `fp16_energy_per_token_mj` or `vs_fp16_energy_pct` also
+  requires `results.fp16_dropped_samples`. Optional additions:
+  `measurement.integration` (`method: "trapezoid"`, `clock: "monotonic"`,
+  `edge_policy: "no-extrapolation"`) and `results.n_sessions` / `n_cards`
+  (positive integers; a single-run report is n = 1). Both built-in schema
+  checkers gain draft-07 `exclusiveMinimum`.
+- **Non-measured reports stop at one root cause (D1 / R0–R2).** A report is
+  measured only when `results.basis == "measured"` AND
+  `measurement_source == "direct-nvml"`. Any other combination is schema-valid
+  at best (R0): `v1.1-core` emits only the §4.1.4 provenance violation (plus
+  the §5.2 1.0 version floor where applicable) and no longer cascades NVML
+  method, achieved rate, baseline, workload, window_note, software, thermal,
+  arm-order, params_b or dropped-sample checks onto dry-run / no-GPU / fallback
+  reports. R1 (`v1.1-core`) is reserved for measured reports; R2
+  (`dataset-eligible`) adds the reference transformer engine and verifiable
+  full-L0 sidecars.
+- **Container measured output.** `entrypoint.py` emits schema 1.5 and, on a
+  measured run, writes `measurement.integration`, a reference `engine` block
+  (`transformers`, package version with lock/`"unavailable"` fallback,
+  `backend: "cuda"`, `model_format: "hf-safetensors"`, tokenizer
+  `hf`/verified, `sync: "torch.cuda.synchronize"`),
+  `results.dropped_samples`, and `results.fp16_dropped_samples` when an FP16
+  baseline is recorded. No-GPU / dry-run outputs omit those measured-only
+  fields and remain schema-valid, non-conformant reports.
+- **Validator: dropped-sample parity and engine rules (D2/D3).** Schema 1.5
+  measured reports require integer dropped-sample counts ≥ 0 with no maximum
+  ratio; when a `power_trace` block is present, each count is compared only
+  with its same-role `stream: "measure_window"` sidecar descriptor — never with
+  the separate `whole_run` tracer. A non-reference engine must carry its own
+  non-empty `name`/`version`/`model_format` and a non-empty
+  `software.packages` map (the `torch`/`transformers`/`bitsandbytes` package
+  requirements apply only to the reference engine or legacy reports with no
+  engine block); it remains engine-relative and `dataset-eligible` rejects it.
+  Optional `integration` values and `n_sessions`/`n_cards` are validated when
+  present.
+- **Version-gated compatibility (D11).** New measured MUSTs (`params_b`,
+  `window_note`, `matches_reference_pins`, dropped samples, explicit engine)
+  apply only to schema 1.5; older 1.2–1.4 reports do not acquire retroactive
+  missing-field violations, while contradictions in fields they do carry are
+  still graded. `thermal.mode: "steady"` with `steady_state_reached: false`
+  remains a warning, not a violation.
+- **Level C is not claimed (D5).** `dataset-eligible` is not a Level C
+  certificate: Level C's `environment` block is a draft / future schema and is
+  not implemented; n ≥ 3 sessions or ≥ 2 cards and cross-card spread are
+  dataset-level criteria. The validator docstring and `DATASET_NOTES` now say
+  so explicitly; the site rung/spec copy is aligned separately.
+- **Fixtures, examples, docs and pins.** `tests/fixtures/conformant-v1.1.json`
+  and `examples/energy.measured.illustrative.json` are schema 1.5 with engine,
+  integration and dropped-sample fields; `examples/energy.no-gpu.json` is
+  regenerated at 1.5 and its `v1.1-core` output is the single §4.1.4 root
+  cause. `docs/backends.md`, `TECHNICAL.md` and `examples/README.md` document
+  the 1.5 contract, engine-relative package rules and compatibility;
+  `tools/check_release_pins.py` tracks `schema-1.5-rN`; all seven release
+  pointers move to `schema-1.5-r13`. Pinned LF hashes:
+  `schema/energy.schema.json` = `08b46e55…`, `tools/validate.py` =
+  `d7c18622…` (full values in TECHNICAL.md "Pinned artifacts"). Tests: 338
+  total (was 312 at r12).
+- **Image digest pending.** The release-prep commit keeps the existing r12
+  digest (`sha256:b8b1e857…`) so the packaging tests and current image pin stay
+  coherent until the r13 image is built from the tagged commit; build/publish
+  the image, then update the digest in `quickstart.sh`, `run.sh`, README,
+  QUICKSTART, TECHNICAL.md and `tests/test_packaging.py` in the follow-up
+  commit, just as r12 did.
 
 ## schema-1.4-r12 (2026-12-16)
 

@@ -33,21 +33,23 @@ def load(name):
 
 
 def test_real_retest_report_is_schema_valid_but_not_conformant():
-    """The 2026-09-25 two-card re-test report: structure fine, but it records
-    no thermal block, no window statement, no window note, no decoding
-    strategy, and (schema 1.4 / r12) no full-L0 measure_window sidecar for
-    either arm. The validator must say exactly this - not wave it through."""
+    """The 2026-09-25 two-card re-test report (schema 1.3): structure fine,
+    but it records no thermal block, no window statement, no decoding
+    strategy, and no full-L0 measure_window sidecar for either arm. The
+    schema-1.5-only window_note MUST is version-gated and does not apply to
+    this legacy report."""
     verdict, viol, _ = validate.validate_report(
         load("re-measured-4090-nf4.json"), SCHEMA, "v1.1-core")
     assert verdict == "schema-valid"
     joined = "\n".join(viol)
     for frag in ("thermal block missing", "window not stated",
-                 "window_note missing", "decoding strategy not recorded",
+                 "decoding strategy not recorded",
                  "no verifiable L0 measure-window sidecar for role 'primary'",
                  "no verifiable L0 measure-window sidecar for role "
                  "'fp16_baseline'"):
         assert frag in joined, joined
-    assert len(viol) == 6, joined
+    assert "window_note missing" not in joined, joined
+    assert len(viol) == 5, joined
 
 
 def test_conformant_fixture_passes_core():
@@ -83,22 +85,36 @@ def test_no_gpu_report_flags_only_the_non_measured_root_cause():
 
 
 def test_measured_report_requires_a_window_note():
+    # Schema 1.5 requires the field with minLength 1 on a measured report;
+    # whitespace-only passes the schema and is still rejected by the validator.
     for mutate in (
             lambda m: m.pop("window_note"),
-            lambda m: m.__setitem__("window_note", ""),
-            lambda m: m.__setitem__("window_note", "   ")):
+            lambda m: m.__setitem__("window_note", "")):
         d = load("conformant-v1.1.json")
         mutate(d["measurement"])
         verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
-        assert verdict == "schema-valid", viol
-        joined = "\n".join(viol)
-        assert "§4.4.2]" in joined and "window_note missing" in joined, joined
+        assert verdict == "schema-invalid", viol
+        assert any("window_note" in v or "measurement" in v for v in viol), viol
+    d = load("conformant-v1.1.json")
+    d["measurement"]["window_note"] = "   "
+    verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    joined = "\n".join(viol)
+    assert "§4.4.2]" in joined and "window_note missing" in joined, joined
+
+    # legacy schema 1.4 reports do not acquire the 1.5 requirement
+    old = load("conformant-v1.1.json")
+    old["schema_version"] = "ecocompute-energy/1.4"
+    old["measurement"].pop("window_note")
+    verdict, viol, _ = validate.validate_report(old, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
 
 
 def test_non_measured_report_skips_measured_only_requirements():
-    """D1: non-measured reports stay schema-valid and report only 4.1.4 even
-    when every measured-only block is absent or empty. Arithmetic over the
-    fields they do carry is still graded."""
+    """D1: a report is measured only when basis == measured AND
+    measurement_source == direct-nvml. Every other combination is
+    non-measured: schema-valid at best, with only the 4.1.4 provenance root
+    cause - measured-only checks (and their arithmetic) do not cascade."""
     d = load("conformant-v1.1.json")
     d["results"]["basis"] = "interpolated"
     d["measurement_source"] = "ecocompute-dataset (no local GPU)"
@@ -119,33 +135,38 @@ def test_non_measured_report_skips_measured_only_requirements():
     assert len(viol) == 1, viol
     assert "§4.1.4]" in viol[0] and "protocol conformance requires" in viol[0], viol
 
-    # present-field arithmetic is not label-gated: a contradictory chain
-    # still fails on a non-measured report
+    # even a contradictory measured-only headline is not graded on a
+    # non-measured report (D1: only the provenance root cause)
     d2 = load("conformant-v1.1.json")
     d2["results"]["basis"] = "interpolated"
     d2["measurement_source"] = "ecocompute-dataset (no local GPU)"
     d2["results"]["total_energy_joules"] = 123.0
     _, viol2, _ = validate.validate_report(d2, SCHEMA, "v1.1-core")
-    assert any("§4.7.7]" in v and "does not round to" in v for v in viol2), viol2
+    assert len(viol2) == 1 and "§4.1.4]" in viol2[0], viol2
 
 
 def test_measured_report_requires_positive_params_b():
+    # Schema 1.5 makes params_b a positive number on measured reports; the
+    # schema rejects missing/null/non-positive values before semantics.
     for value in (None, 0, -3.0):
         d = load("conformant-v1.1.json")
         d["workload"]["params_b"] = value
         verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
-        assert verdict == "schema-valid", (value, viol)
-        assert any("§4.5.1]" in v and "params_b" in v for v in viol), (value, viol)
-    # non-measured: null is allowed; a recorded non-positive value is flagged
+        assert verdict == "schema-invalid", (value, viol)
+        assert any("params_b" in v for v in viol), (value, viol)
+    # legacy 1.4 reports are not retroactively required to carry params_b
+    old = load("conformant-v1.1.json")
+    old["schema_version"] = "ecocompute-energy/1.4"
+    old["workload"]["params_b"] = None
+    verdict, viol, _ = validate.validate_report(old, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+    # non-measured: null is allowed (only the 4.1.4 root cause is reported)
     d = load("conformant-v1.1.json")
     d["results"]["basis"] = "interpolated"
     d["measurement_source"] = "ecocompute-dataset (no local GPU)"
     d["workload"]["params_b"] = None
     _, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
     assert not any("params_b" in v for v in viol), viol
-    d["workload"]["params_b"] = 0
-    _, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
-    assert any("§4.5.1]" in v and "params_b" in v for v in viol), viol
 
 
 def test_measured_report_must_record_the_pin_comparison_verdict():
@@ -154,9 +175,18 @@ def test_measured_report_must_record_the_pin_comparison_verdict():
     d["software"].pop("differs_from_reference_pins")
     d["software"].pop("comparability_note")
     verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
-    assert verdict == "schema-valid", viol
-    assert any("§4.5.3]" in v and "matches_reference_pins missing" in v
-               for v in viol), viol
+    assert verdict == "schema-invalid", viol
+    assert any("matches_reference_pins" in v for v in viol), viol
+
+    # legacy 1.4 measured reports are exempt from the new schema MUST and
+    # the version-gated validator MUST (D4/D11: no retroactive breakage)
+    old = load("conformant-v1.1.json")
+    old["schema_version"] = "ecocompute-energy/1.4"
+    old["software"].pop("matches_reference_pins")
+    old["software"].pop("differs_from_reference_pins")
+    old["software"].pop("comparability_note")
+    verdict, viol, _ = validate.validate_report(old, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
 
     # matches: false must explain itself with differences and a caveat
     d = load("conformant-v1.1.json")
@@ -251,17 +281,19 @@ def test_non_measured_report_cannot_be_protocol_conformant():
     assert not any("4.7.7" in v for v in viol), viol
 
 
-def test_baseline_gap_is_still_checked_when_basis_label_is_flipped():
-    """4.2 must not be switched off by relabelling basis: a quantized report
-    with direct-nvml provenance still needs its same-session FP16 baseline."""
+def test_basis_flip_with_direct_nvml_reports_only_the_provenance_root_cause():
+    """basis=interpolated with direct-nvml is non-measured (D1): the 4.1.4
+    contradiction is the only v1.1-core violation; the measured-only 4.2
+    baseline check does not cascade onto it."""
     d = load("conformant-v1.1.json")
     d["results"]["basis"] = "interpolated"
     d["results"]["vs_fp16_energy_pct"] = None
     d["results"]["fp16_energy_per_token_mj"] = None
     verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
     assert verdict == "schema-valid", viol
-    assert any("FP16 baseline" in v for v in viol), viol
-    assert any("direct-nvml" in v for v in viol), viol
+    assert len(viol) == 1 and "§4.1.4]" in viol[0], viol
+    assert "direct-nvml" in viol[0], viol
+    assert not any("FP16 baseline" in v for v in viol), viol
 
 
 def test_honest_thermal_failure_states_pass():
@@ -904,7 +936,7 @@ def test_provenance_identity_is_shape_checked_not_truth_checked():
     endorsement. The validator checks the shape (a non-empty string) and
     deliberately never the truth — anyone can rebuild an image with a
     forged commit string, and that must pass."""
-    report = json.loads((EXAMPLES / "energy.no-gpu.json").read_text())
+    report = load("conformant-v1.1.json")
     # forged but well-shaped: must NOT trip 5.4
     report["provenance"]["code_commit"] = "0" * 40
     _, viol, _ = validate.validate_report(report, SCHEMA, "v1.1-core")
@@ -974,11 +1006,11 @@ def test_total_must_follow_from_per_token_times_tokens(tmp_path):
     assert not any("4.2.1" in v for v in viol), viol
 
 
-def test_basis_flip_cannot_switch_off_the_headline_chain(tmp_path):
-    """The exact bypass: shrink the per-token headline 10x, restate vs-FP16,
-    then change results.basis from measured to interpolated. The remaining
-    direct-nvml source contradicts the label (4.1.4) AND the headline chain
-    over the fields still present must still close (4.7.7)."""
+def test_basis_flip_is_non_measured_and_reports_only_the_root_cause(tmp_path):
+    """The provenance label cannot buy conformance: basis=interpolated with
+    measurement_source=direct-nvml is non-measured (D1). v1.1-core reduces it
+    to the 4.1.4 root cause; the measured-only headline chain is not graded
+    on a non-measured report."""
     r = _conformant_l0_report(tmp_path)
     r["results"]["energy_per_token_mj"] = round(
         r["results"]["energy_per_token_mj"] / 10.0, 3)
@@ -989,17 +1021,16 @@ def test_basis_flip_cannot_switch_off_the_headline_chain(tmp_path):
     verdict, viol, _ = validate.validate_report(
         r, SCHEMA, "v1.1-core", report_dir=tmp_path)
     assert verdict == "schema-valid", viol
+    assert len(viol) == 1, viol
     joined = "\n".join(viol)
-    assert "§4.7.7]" in joined and "does not round to energy_per_token_mj" in joined, joined
     assert "§4.1.4]" in joined and "direct-nvml" in joined, joined
-    assert not any("4.7.5" in v or "4.7.6" in v or "4.2.1" in v for v in viol), viol
+    assert not any("4.7.5" in v or "4.7.6" in v or "4.7.7" in v
+                   or "4.2.1" in v for v in viol), viol
 
 
-def test_basis_and_source_flip_cannot_switch_off_the_headline_chain(tmp_path):
-    """The stronger bypass: relabel both provenance fields as a dataset
-    fallback. The report is not conformant (1.4: conformance requires a
-    measured report), and the arithmetic over the fields it still carries is
-    still graded (4.7.7)."""
+def test_basis_and_source_flip_is_non_measured_and_not_conformant(tmp_path):
+    """Relabelling both provenance fields as a dataset fallback stays
+    schema-valid at best: only the 4.1.4 root cause is reported (D1)."""
     r = _conformant_l0_report(tmp_path)
     r["results"]["energy_per_token_mj"] = round(
         r["results"]["energy_per_token_mj"] / 10.0, 3)
@@ -1011,10 +1042,11 @@ def test_basis_and_source_flip_cannot_switch_off_the_headline_chain(tmp_path):
     verdict, viol, _ = validate.validate_report(
         r, SCHEMA, "v1.1-core", report_dir=tmp_path)
     assert verdict == "schema-valid", viol
+    assert len(viol) == 1, viol
     joined = "\n".join(viol)
-    assert "§4.7.7]" in joined and "does not round to energy_per_token_mj" in joined, joined
     assert "§4.1.4]" in joined and "protocol conformance requires" in joined, joined
-    assert not any("4.7.5" in v or "4.7.6" in v or "4.2.1" in v for v in viol), viol
+    assert not any("4.7.5" in v or "4.7.6" in v or "4.7.7" in v
+                   or "4.2.1" in v for v in viol), viol
 
 
 def test_measured_report_requires_the_total_for_the_chain():
@@ -1532,14 +1564,15 @@ def test_power_throughput_check_skips_absent_or_non_positive_fields():
     assert verdict == "protocol-conformant", viol
 
 
-def test_power_throughput_check_is_not_switched_off_by_the_basis_label():
+def test_power_throughput_check_is_skipped_for_non_measured_reports():
     r = _two_arm_l0_report(write_files=False)
     r["results"]["avg_power_watts"] = 300.0
     r["results"]["basis"] = "interpolated"
     r["measurement_source"] = "ecocompute-dataset (no local GPU)"
     verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
     assert verdict == "schema-valid", viol
-    assert any("4.7.9]" in v and "primary:" in v for v in viol), viol
+    assert len(viol) == 1 and "§4.1.4]" in viol[0], viol
+    assert not any("4.7.9]" in v for v in viol), viol
 
 
 def test_thermal_peak_must_be_at_least_every_recorded_reading():
@@ -1575,6 +1608,7 @@ def test_thermal_peak_is_graded_whatever_the_basis_label():
 def test_engine_model_format_cannot_contradict_the_precision_label():
     def fmt_report(precision, engine, fmt):
         r = load("conformant-v1.1.json")
+        r["schema_version"] = "ecocompute-energy/1.4"
         r["workload"]["precision"] = precision
         r["engine"] = {"name": engine, "version": "x"}
         if fmt is not None:
@@ -1715,12 +1749,223 @@ def test_quality_unavailable_must_record_error_and_carry_no_numbers():
                for v in viol), viol
 
 
-def test_schema_1_4_reports_are_valid_and_1_3_stays_valid():
+def test_schema_1_5_reports_are_valid_and_1_4_1_3_stay_valid():
     r = load("conformant-v1.1.json")
-    assert r["schema_version"] == "ecocompute-energy/1.4"
+    assert r["schema_version"] == "ecocompute-energy/1.5"
     verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
     assert verdict == "protocol-conformant", viol
-    r13 = load("conformant-v1.1.json")
-    r13["schema_version"] = "ecocompute-energy/1.3"
-    verdict, viol, _ = validate.validate_report(r13, SCHEMA, "v1.1-core")
+    for version in ("ecocompute-energy/1.4", "ecocompute-energy/1.3"):
+        old = load("conformant-v1.1.json")
+        old["schema_version"] = version
+        verdict, viol, _ = validate.validate_report(old, SCHEMA, "v1.1-core")
+        assert verdict == "protocol-conformant", (version, viol)
+
+
+# --- schema 1.5 (r13): dropped_samples, engine, integration, replication ---
+
+def test_dropped_samples_are_required_on_schema_1_5_measured_reports():
+    r = load("conformant-v1.1.json")
+    del r["results"]["dropped_samples"]
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-invalid", viol
+    assert any("dropped_samples" in v for v in viol), viol
+
+    for value in (-1, 1.5, "0", None):
+        r = load("conformant-v1.1.json")
+        r["results"]["dropped_samples"] = value
+        verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+        assert verdict == "schema-invalid", (value, viol)
+
+    # the semantic check is still directly callable and names 4.1.7
+    r = load("conformant-v1.1.json")
+    del r["results"]["dropped_samples"]
+    direct = [validate._fmt(v) for v in validate.check_protocol_v11_core(r)]
+    assert any("1.7]" in v and "dropped_samples" in v for v in direct), direct
+
+
+def test_fp16_dropped_samples_required_only_when_fp16_baseline_is_claimed():
+    r = load("conformant-v1.1.json")
+    del r["results"]["fp16_dropped_samples"]
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-invalid", viol
+    assert any("fp16_dropped_samples" in v for v in viol), viol
+
+    # FP16 single-arm report has no baseline to report drops for
+    fp16 = _l0_report({})
+    fp16["workload"]["precision"] = "FP16"
+    fp16["power_trace"]["files"] = [fp16["power_trace"]["files"][0]]
+    fp16["power_trace"]["files"][0]["precision"] = "FP16"
+    for key in ("fp16_energy_per_token_mj", "vs_fp16_energy_pct",
+                "fp16_dropped_samples"):
+        fp16["results"].pop(key, None)
+    verdict, viol, _ = validate.validate_report(fp16, SCHEMA, "v1.1-core")
     assert verdict == "protocol-conformant", viol
+
+
+def test_dropped_samples_must_match_the_same_role_measure_window_sidecar():
+    r = load("conformant-v1.1.json")
+    r["results"]["dropped_samples"] = 2
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("1.7]" in v and "measure_window" in v and "primary" in v
+               for v in viol), viol
+
+    r = load("conformant-v1.1.json")
+    r["results"]["fp16_dropped_samples"] = 3
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("1.7]" in v and "fp16_baseline" in v for v in viol), viol
+
+    r = load("conformant-v1.1.json")
+    r["power_trace"]["files"][0]["dropped_samples"] = 4
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("1.7]" in v and "measure_window" in v and "primary" in v
+               for v in viol), viol
+
+
+def test_whole_run_tracer_dropped_samples_is_never_compared_to_results():
+    r = load("conformant-v1.1.json")
+    whole = dict(r["power_trace"]["files"][0])
+    whole["stream"] = "whole_run"
+    whole["dropped_samples"] = 9      # tracer drops, unrelated to the headline
+    whole.pop("sample_window", None)
+    whole.pop("integral", None)
+    r["power_trace"]["files"].append(whole)
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=FIX)
+    assert verdict == "protocol-conformant", viol
+    assert not any("1.7]" in v for v in viol), viol
+
+
+def test_legacy_1_4_report_without_dropped_samples_stays_conformant():
+    old = load("conformant-v1.1.json")
+    old["schema_version"] = "ecocompute-energy/1.4"
+    old["results"].pop("dropped_samples", None)
+    old["results"].pop("fp16_dropped_samples", None)
+    # even a mismatching measure-window descriptor is not graded on 1.4
+    old["power_trace"]["files"][0]["dropped_samples"] = 5
+    verdict, viol, _ = validate.validate_report(
+        old, SCHEMA, "v1.1-core", report_dir=FIX)
+    assert verdict == "protocol-conformant", viol
+
+
+def test_measurement_integration_is_optional_but_checked_when_present():
+    r = load("conformant-v1.1.json")
+    del r["measurement"]["integration"]
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+
+    for field, bad in (("method", "riemann"), ("clock", "wall"),
+                       ("edge_policy", "extrapolate")):
+        r = load("conformant-v1.1.json")
+        r["measurement"]["integration"][field] = bad
+        verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+        assert verdict == "schema-invalid", (field, viol)
+
+    r = load("conformant-v1.1.json")
+    r["measurement"]["integration"] = "trapezoid"
+    direct = [validate._fmt(v) for v in validate.check_protocol_v11_core(r)]
+    assert any("4.2]" in v and "integration" in v for v in direct), direct
+
+
+def test_optional_replication_counts_are_positive_integers():
+    for field, value in (("n_sessions", 1), ("n_sessions", 3),
+                         ("n_cards", 1), ("n_cards", 2)):
+        r = load("conformant-v1.1.json")
+        r["results"][field] = value
+        verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+        assert verdict == "protocol-conformant", (field, value, viol)
+
+    for field in ("n_sessions", "n_cards"):
+        for value in (0, -1, 1.5, "1"):
+            r = load("conformant-v1.1.json")
+            r["results"][field] = value
+            verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+            assert verdict == "schema-invalid", (field, value, viol)
+
+
+def test_schema_1_5_measured_engine_identity_must_be_explicit():
+    r = load("conformant-v1.1.json")
+    del r["engine"]
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-invalid", viol
+    assert any("engine" in v for v in viol), viol
+
+    for field in ("name", "version", "model_format"):
+        r = load("conformant-v1.1.json")
+        r["engine"][field] = "   "
+        verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+        assert verdict == "schema-valid", (field, viol)
+        assert any("5.1]" in v and f"engine.{field}" in v for v in viol), (
+            field, viol)
+
+
+def test_non_reference_engine_is_not_judged_against_transformers_packages():
+    r = load("conformant-v1.1.json")
+    r["workload"]["precision"] = "Q4_0"
+    r["engine"] = {"name": "llama.cpp", "version": "b4325",
+                   "model_format": "gguf-q4_0"}
+    r["software"]["packages"] = {"llama.cpp": "b4325"}
+    r["power_trace"]["files"][0]["precision"] = "Q4_0"
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=FIX)
+    assert verdict == "protocol-conformant", viol
+    assert not any("software.packages missing" in v for v in viol), viol
+
+    # dataset-eligible still refuses a non-reference engine (engine-relative)
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "dataset-eligible", report_dir=FIX)
+    assert verdict == "protocol-conformant", viol
+    assert any("engine-relative" in v for v in viol), viol
+
+    # an empty package list on a non-reference engine is still incomplete
+    r["software"]["packages"] = {}
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=FIX)
+    assert verdict == "schema-valid", viol
+    assert any("5.1]" in v and "software.packages missing" in v
+               for v in viol), viol
+
+
+def test_legacy_non_reference_engine_must_still_name_model_format():
+    r = load("conformant-v1.1.json")
+    r["schema_version"] = "ecocompute-energy/1.4"
+    r["workload"]["precision"] = "Q4_0"
+    r["engine"] = {"name": "llama.cpp", "version": "b4325"}
+    r["software"]["packages"] = {"llama.cpp": "b4325"}
+    r["power_trace"]["files"][0]["precision"] = "Q4_0"
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "v1.1-core", report_dir=FIX)
+    assert verdict == "schema-valid", viol
+    assert any("5.1]" in v and "engine.model_format" in v for v in viol), viol
+
+
+def test_schema_1_0_non_measured_report_keeps_the_version_floor_and_root_cause():
+    r = load("conformant-v1.1.json")
+    r["schema_version"] = "ecocompute-energy/1.0"
+    r["results"]["basis"] = "interpolated"
+    r["measurement_source"] = "ecocompute-dataset (no local GPU)"
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    joined = "\n".join(viol)
+    assert "5.2]" in joined and "1.2 or later" in joined, joined
+    assert "4.1.4]" in joined, joined
+    assert len(viol) == 2, viol
+
+
+def test_builtin_checker_implements_exclusive_minimum():
+    r = load("conformant-v1.1.json")
+    r["workload"]["params_b"] = 0
+    errs = validate._builtin_schema_errors(r, SCHEMA)
+    assert any("exclusiveMinimum" in e for e in errs), errs
+    r["workload"]["params_b"] = 0.0001
+    assert validate._builtin_schema_errors(r, SCHEMA) == []
+
+
+def test_dataset_notes_disclaim_level_c_and_replication_counts():
+    joined = "\n".join(validate.DATASET_NOTES)
+    assert "not Level C" in joined
+    assert "future schema" in joined
+    assert "DATASET level" in joined
+    assert "n >= 3" in joined and ">= 2 physical cards" in joined

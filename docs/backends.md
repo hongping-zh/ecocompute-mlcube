@@ -44,10 +44,14 @@ All function names below are in [`entrypoint.py`](../entrypoint.py).
    whole run and phase markers, including loading and quality evaluation.
 7. `build_report()` produces `energy.json`. Only an on-device measurement has
    `measurement_source: "direct-nvml"` and `results.basis: "measured"` — the
-   validator requires them in both directions for protocol conformance. No-GPU,
-   dry-run and failed-measurement paths use labelled dataset-derived values
-   (or `basis: "unavailable"` when no reference exists) and are schema-valid at
-   best, never protocol-conformant.
+   validator requires them in both directions for protocol conformance. A
+   measured schema 1.5 report also records `measurement.integration`, an
+   explicit `engine` block, and the dropped-sample counts
+   (`results.dropped_samples`, plus `fp16_dropped_samples` when an FP16
+   baseline is claimed). No-GPU, dry-run and failed-measurement paths use
+   labelled dataset-derived values (or `basis: "unavailable"` when no reference
+   exists) and omit those measured-only blocks; they are schema-valid at best,
+   never protocol-conformant.
 
 The contract tests in [`tests/test_energy.py`](../tests/test_energy.py) cover
 report construction, CLI parameters, reference fallback, quality and traces.
@@ -127,12 +131,30 @@ leak into the denominator; the test asserts the runner-side cross-check
 catches it. A backend whose counting cannot pass a fake-adapter-level test
 does not need a GPU to be rejected.
 
-## Recording engine identity: the `engine` block (schema 1.3-r6)
+## Recording engine identity: the `engine` block (schema 1.3-r6; required on 1.5 measured reports)
 
-The schema now has an optional top-level `engine` object. Absent means the
-reference implementation (Hugging Face Transformers + bitsandbytes, pinned in
-[`requirements.lock.txt`](../requirements.lock.txt)); every existing report
-stays valid unchanged.
+The schema has an optional top-level `engine` object. On legacy reports
+(schema 1.4 and earlier) absent meant the reference implementation (Hugging
+Face Transformers + bitsandbytes, pinned in
+[`requirements.lock.txt`](../requirements.lock.txt)), so existing reports stay
+valid unchanged. From **schema 1.5-r13**, a measured report MUST carry an
+explicit `engine` block with non-empty `name`, `version` and `model_format`;
+the schema condition and the semantic validator enforce that for 1.5 while
+leaving 1.2–1.4 expectations unchanged. The container emits the reference
+identity on every measured run:
+
+```json
+"engine": {
+  "name": "transformers",
+  "version": "4.57.6",
+  "backend": "cuda",
+  "model_format": "hf-safetensors",
+  "tokenizer": {"source": "hf", "verified_against_hf": true},
+  "sync": "torch.cuda.synchronize"
+}
+```
+
+A non-reference engine looks like this:
 
 ```json
 "engine": {
@@ -214,17 +236,29 @@ Design decisions (settled in [issue #19](https://github.com/hongping-zh/ecocompu
   `context_length != 2048` (qualified vs exploratory). Energy deltas are an
   engine + kernel property, not a model-size property; each comparability
   class pairs against its own engine-internal FP16 baseline (A3).
+- **Non-transformers software records are engine-specific.** The validator
+  requires the `torch` / `transformers` / `bitsandbytes` package set only for
+  the reference engine (or a legacy report with no engine block). A
+  non-transformers schema 1.5 measured report must carry its own non-empty
+  `engine.name`, `engine.version` and `engine.model_format`, plus a non-empty
+  `software.packages` map; it is not penalised for lacking the bitsandbytes
+  stack. Schema 1.5 also requires `workload.params_b` (> 0),
+  `measurement.window_note`, `software.matches_reference_pins` and
+  `results.dropped_samples` on measured reports (and `fp16_dropped_samples`
+  when an FP16 baseline is claimed).
 
 ## Add one engine in a focused follow-up
 
 1. **Agree on supported formats and provenance first.** The current CLI and
    report schema name FP16, NF4 and INT8. A llama.cpp GGUF format such as
    Q4_K_M is not bitsandbytes NF4. Engine/version/model-artifact identity is
-   now recorded in the optional `engine` block (schema 1.3-r6, above); which
-   `workload.precision` values a non-reference engine may carry is the
-   remaining open format decision in
+   recorded in the `engine` block (schema 1.3-r6, above; required explicitly on
+   schema 1.5 measured reports); which `workload.precision` values a
+   non-reference engine may carry is the remaining open format decision in
    [issue #19](https://github.com/hongping-zh/ecocompute-mlcube/issues/19).
-   Do not silently relabel formats to pass validation.
+   The production container still ships only the Transformers path — the
+   `adapters/` contract is not wired in yet. Do not silently relabel formats
+   to pass validation.
 2. **Make selection explicit.** Add a backend parameter to both the YAML and
    CLI paths, with Transformers as the default. Reject unsupported
    backend/precision combinations before downloading a model. Keep optional

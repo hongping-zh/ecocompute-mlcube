@@ -145,16 +145,29 @@ def test_engine_block_is_schema_valid():
     jsonschema.validate(r, SCHEMA)
 
 
-def test_engine_block_requires_name_and_version():
+def test_engine_block_requires_name_version_and_format():
     r = _base_report()
     r["engine"] = {"name": "llama.cpp"}
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(r, SCHEMA)
+    r["engine"] = {"name": "llama.cpp", "version": "b4325"}
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(r, SCHEMA)
 
 
 def test_absent_engine_block_still_schema_valid():
-    # backward compatibility: every existing report stays valid unchanged
-    jsonschema.validate(_base_report(), SCHEMA)
+    # backward compatibility: 1.4 and older reports stay valid without engine
+    r = _base_report()
+    r["schema_version"] = "ecocompute-energy/1.4"
+    r.pop("engine")
+    jsonschema.validate(r, SCHEMA)
+
+
+def test_schema_1_5_measured_report_requires_engine():
+    r = _base_report()
+    r.pop("engine")
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(r, SCHEMA)
 
 
 # --- validator: engine-relative class + relabelling ban ----------------------
@@ -179,7 +192,8 @@ def test_reference_engine_engine_block_changes_nothing():
     base = validate.validate_report(_base_report(), SCHEMA, "dataset-eligible",
                                     report_dir=FIX)
     r = _base_report()
-    r["engine"] = {"name": "transformers", "version": "4.46.3"}
+    r["engine"] = {"name": "transformers", "version": "4.46.3",
+                   "model_format": "hf-safetensors"}
     withblock = validate.validate_report(r, SCHEMA, "dataset-eligible",
                                          report_dir=FIX)
     assert base[0] == withblock[0] == "dataset-eligible"

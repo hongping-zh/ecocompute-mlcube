@@ -44,6 +44,7 @@ def _arm(power_w, throughput_tok_s, tokens=1000):
         "energy_per_token_mj": power_w / throughput_tok_s * 1000.0,
         "avg_power_watts": power_w,
         "throughput_tokens_per_s": throughput_tok_s,
+        "dropped_samples": 0,
     }
 
 

@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["schema_version", "benchmark", "scenario", "system_under_test", "workload", "measurement", "results"],
   "properties": {
-    "schema_version": {"type": "string", "enum": ["ecocompute-energy/1.0", "ecocompute-energy/1.2", "ecocompute-energy/1.3", "ecocompute-energy/1.4"]},
+    "schema_version": {"type": "string", "enum": ["ecocompute-energy/1.0", "ecocompute-energy/1.2", "ecocompute-energy/1.3", "ecocompute-energy/1.4", "ecocompute-energy/1.5"]},
     "benchmark": {"type": "string", "const": "ecocompute-energy-methodology"},
     "follows_mlcommons_energy_reporting_conventions": {"type": "boolean"},
     "certified_benchmark_result": {"type": "boolean", "const": false},
@@ -46,7 +46,17 @@
         "tokens_per_run_note": {"type": "string", "description": "emitted when batch_size > 1: clarifies per-sequence token semantics and that energy_per_token_mj is amortized over the batch total"},
         "iterations": {"type": "integer", "description": "decode iterations within this run; NOT a count of independent trials"},
         "warmup": {"type": "integer"},
-        "iterations_note": {"type": "string"}
+        "iterations_note": {"type": "string"},
+        "integration": {
+          "type": "object",
+          "description": "(schema 1.5) Optional. How the generation-window energy was integrated (protocol 4.1.5): trapezoid over the in-window samples on a monotonic clock, with no extrapolation past the sampled edges.",
+          "required": ["method", "clock", "edge_policy"],
+          "properties": {
+            "method": {"type": "string", "const": "trapezoid"},
+            "clock": {"type": "string", "const": "monotonic"},
+            "edge_policy": {"type": "string", "const": "no-extrapolation"}
+          }
+        }
       }
     },
     "thermal": {
@@ -85,7 +95,7 @@
     "measurement_source": {"type": "string"},
     "engine": {
       "type": "object",
-      "description": "(schema 1.3-r6) Optional. Identity of the inference engine that generated the tokens. Absent means the reference implementation: Hugging Face Transformers + bitsandbytes as pinned in requirements.lock.txt, so every existing report stays valid unchanged. Cross-engine runs (engine.name other than 'transformers') are valid measurements but engine-relative: not directly comparable with the transformers reference curves and not eligible for the v1.1 qualified pool (tools/validate.py enforces this at --profile dataset-eligible). Registry and rules: docs/backends.md.",
+      "description": "(schema 1.3-r6; explicitly required on schema 1.5 measured reports) Identity of the inference engine that generated the tokens. On legacy reports (schema 1.4 and earlier) an absent engine means the reference implementation: Hugging Face Transformers + bitsandbytes as pinned in requirements.lock.txt. From schema 1.5 a measured report MUST carry engine with non-empty name, version and model_format. Cross-engine runs (engine.name other than 'transformers') are valid measurements but engine-relative: not directly comparable with the transformers reference curves and not eligible for the v1.1 qualified pool (tools/validate.py enforces this at --profile dataset-eligible). Registry and rules: docs/backends.md.",
       "required": ["name", "version"],
       "properties": {
         "name": {"type": "string", "description": "registry name: transformers, llama.cpp, vllm, tensorrt-llm (see docs/backends.md; plain string so an unregistered engine still records honestly)"},
@@ -115,6 +125,10 @@
       "properties": {
         "total_energy_joules": {"type": ["number", "null"]},
         "tokens_generated": {"type": ["integer", "null"]},
+        "dropped_samples": {"type": "integer", "minimum": 0, "description": "Primary arm's dropped NVML samples in the reported measurement stream (protocol 4.1.7). Required on schema 1.5 measured reports; an integer >= 0 only, no maximum ratio is imposed."},
+        "fp16_dropped_samples": {"type": "integer", "minimum": 0, "description": "FP16 baseline arm's dropped NVML samples in its measurement stream (protocol 4.1.7). Required on schema 1.5 measured reports whenever an FP16 baseline is claimed."},
+        "n_sessions": {"type": "integer", "minimum": 1, "description": "Optional (schema 1.5): number of independent sessions represented by this report. A single-run report is n_sessions=1; dataset-level replication counts are still verified outside the report."},
+        "n_cards": {"type": "integer", "minimum": 1, "description": "Optional (schema 1.5): number of physical cards represented by this report. A single-card report is n_cards=1; dataset-level Level C criteria remain outside the validator."},
         "energy_per_token_mj": {"type": ["number", "null"], "description": "millijoules per generated token (== J per 1k tokens)"},
         "fp16_energy_per_token_mj": {"type": ["number", "null"]},
         "vs_fp16_energy_pct": {"type": ["number", "null"], "description": "signed % vs FP16; negative = quantization saves energy"},
@@ -246,12 +260,107 @@
   },
   "allOf": [
     {
-      "if": {"properties": {"schema_version": {"enum": ["ecocompute-energy/1.3", "ecocompute-energy/1.4"]}}},
+      "if": {"properties": {"schema_version": {"enum": ["ecocompute-energy/1.3", "ecocompute-energy/1.4", "ecocompute-energy/1.5"]}}},
       "then": {
         "required": ["software"],
         "properties": {
           "workload": {"required": ["model_name", "precision", "batch_size", "context_length"]},
           "measurement": {"required": ["method", "sample_rate_hz", "tokens_per_run", "iterations", "warmup"]}
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema_version": {"const": "ecocompute-energy/1.5"},
+          "results": {
+            "properties": {"basis": {"const": "measured"}},
+            "required": ["basis"]
+          }
+        },
+        "required": ["schema_version", "results"]
+      },
+      "then": {
+        "required": ["software", "engine"],
+        "properties": {
+          "workload": {
+            "required": ["params_b"],
+            "properties": {"params_b": {"type": "number", "exclusiveMinimum": 0}}
+          },
+          "measurement": {
+            "required": ["window_note"],
+            "properties": {"window_note": {"type": "string", "minLength": 1}}
+          },
+          "software": {
+            "required": ["matches_reference_pins"],
+            "properties": {"matches_reference_pins": {"type": "boolean"}}
+          },
+          "engine": {
+            "required": ["name", "version", "model_format"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "version": {"type": "string", "minLength": 1},
+              "model_format": {"type": "string", "minLength": 1}
+            }
+          },
+          "results": {
+            "required": ["dropped_samples"],
+            "properties": {"dropped_samples": {"type": "integer", "minimum": 0}}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema_version": {"const": "ecocompute-energy/1.5"},
+          "workload": {
+            "properties": {"precision": {"enum": ["NF4", "INT8", "Q4_0"]}},
+            "required": ["precision"]
+          },
+          "results": {
+            "properties": {
+              "basis": {"const": "measured"},
+              "fp16_energy_per_token_mj": {"type": "number"}
+            },
+            "required": ["basis", "fp16_energy_per_token_mj"]
+          }
+        },
+        "required": ["schema_version", "workload", "results"]
+      },
+      "then": {
+        "properties": {
+          "results": {
+            "required": ["fp16_dropped_samples"],
+            "properties": {"fp16_dropped_samples": {"type": "integer", "minimum": 0}}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema_version": {"const": "ecocompute-energy/1.5"},
+          "workload": {
+            "properties": {"precision": {"enum": ["NF4", "INT8", "Q4_0"]}},
+            "required": ["precision"]
+          },
+          "results": {
+            "properties": {
+              "basis": {"const": "measured"},
+              "vs_fp16_energy_pct": {"type": "number"}
+            },
+            "required": ["basis", "vs_fp16_energy_pct"]
+          }
+        },
+        "required": ["schema_version", "workload", "results"]
+      },
+      "then": {
+        "properties": {
+          "results": {
+            "required": ["fp16_dropped_samples"],
+            "properties": {"fp16_dropped_samples": {"type": "integer", "minimum": 0}}
+          }
         }
       }
     }

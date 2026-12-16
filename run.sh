@@ -16,11 +16,12 @@
 # Run with --dry-run to see what would happen without executing anything.
 set -euo pipefail
 
-RELEASE="schema-1.4-r12"
+RELEASE="schema-1.5-r13"
 BASE_URL="https://github.com/hongping-zh/ecocompute-mlcube/releases/download/${RELEASE}"
 # The published quickstart.sh defaults to the moving :latest tag. Pin the
-# container by digest here (r12 image, built from commit b47a367) so
-# the one-liner runs exactly the reviewed image; ECOCOMPUTE_IMAGE still wins.
+# container by digest here so the one-liner runs exactly the reviewed image;
+# ECOCOMPUTE_IMAGE still wins. Release prep schema-1.5-r13 keeps the r12 image
+# digest (built from commit b47a367) until the r13 image is built and pinned.
 IMAGE="${ECOCOMPUTE_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@sha256:b8b1e8571e59343a9b503fa26ccc1bdd58c4c8d0e19210b6cb0e35724de91f3e}"
 
 # ----------------------------------------------------------------- defaults --

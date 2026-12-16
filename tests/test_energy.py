@@ -99,6 +99,10 @@ def test_no_gpu_path_never_claims_a_fresh_measurement(tmp_path):
     assert "no local GPU" in report["measurement_source"]
     assert report["results"]["basis"] != "measured"
     assert "reference estimate" in report["measurement"]["method"]
+    # measured-only schema-1.5 fields are not emitted on the dry/no-GPU path
+    assert "engine" not in report
+    assert "integration" not in report["measurement"]
+    assert "dropped_samples" not in report["results"]
 
 
 def test_parameters_file_swap_changes_output(tmp_path):
@@ -853,7 +857,8 @@ def test_measured_report_states_whether_it_used_the_pins():
     # must close even in fixtures.
     measured = {"total_energy_joules": 100.096, "tokens_generated": 2560,
                 "energy_per_token_mj": 39.1, "avg_power_watts": 300.0,
-                "throughput_tokens_per_s": 100.0, "gpu_name": "NVIDIA GeForce RTX 4090"}
+                "throughput_tokens_per_s": 100.0, "dropped_samples": 0,
+                "gpu_name": "NVIDIA GeForce RTX 4090"}
     report = ecc.build_report(params, measured=measured, ref=None)
     jsonschema.validate(report, SCHEMA)
     assert report["results"]["basis"] == "measured"
@@ -989,8 +994,8 @@ def _measured(ppl=None, **over):
     # from power / per-token energy (§4.7.9) unless the caller overrides it.
     m = {"total_energy_joules": 100.096, "tokens_generated": 2560,
          "energy_per_token_mj": 39.1, "avg_power_watts": 300.0,
-         "throughput_tokens_per_s": 100.0, "gpu_name": "NVIDIA GeForce RTX 4090",
-         "quality": None}
+         "throughput_tokens_per_s": 100.0, "dropped_samples": 0,
+         "gpu_name": "NVIDIA GeForce RTX 4090", "quality": None}
     if ppl is not None:
         m["quality"] = {"perplexity": ppl, "mean_nll": 2.0,
                         "tokens_evaluated": 15000, "windows": 15, "seq_len": 1024}
@@ -1411,6 +1416,16 @@ def test_measured_report_reaches_protocol_conformant(monkeypatch):
     # ... and the full report clears every v1.1-core MUST
     verdict, viol, _ = validate.validate_report(report, SCHEMA, "v1.1-core")
     assert verdict == "protocol-conformant", viol
+    # schema 1.5 measured contract: explicit engine, integration rule and
+    # dropped-sample counts travel with the report
+    assert report["engine"]["name"] == "transformers"
+    assert report["engine"]["version"]
+    assert report["engine"]["model_format"] == "hf-safetensors"
+    assert report["measurement"]["integration"] == {
+        "method": "trapezoid", "clock": "monotonic",
+        "edge_policy": "no-extrapolation"}
+    assert report["results"]["dropped_samples"] == 0
+    assert report["results"]["fp16_dropped_samples"] == 0
 
 
 def test_illustrative_example_is_conformant_except_for_its_source():
@@ -1785,7 +1800,7 @@ def test_measure_window_drops_are_not_overwritten_by_the_tracer(
 
     def fake_measure(model_name, precision, batch_size, tokens, iterations,
                      warmup, hz, **kw):
-        return _measured(thermal=_arm_thermal(), power_trace={
+        return _measured(dropped_samples=7, thermal=_arm_thermal(), power_trace={
             "samples": samples,
             "phases": {"load_start_s": 0.0},
             "dropped_samples": 0,           # tracer: no dropouts
@@ -1808,6 +1823,7 @@ def test_measure_window_drops_are_not_overwritten_by_the_tracer(
     assert len(whole) == 1 and len(window) == 1
     assert whole[0]["dropped_samples"] == 0
     assert window[0]["dropped_samples"] == 7
+    assert report["results"]["dropped_samples"] == 7
 
 
 def test_measurement_exit_codes_track_the_report_not_the_process():
@@ -2175,12 +2191,78 @@ def test_no_gpu_fallback_uses_the_detected_card_fit(tmp_path, monkeypatch):
     assert res["energy_per_token_mj"] == 4235.68
 
 
-def test_schema_version_is_1_4_and_1_3_reports_stay_valid():
-    assert ecc.SCHEMA_VERSION == "ecocompute-energy/1.4"
+def test_schema_version_is_1_5_and_older_reports_stay_valid():
+    assert ecc.SCHEMA_VERSION == "ecocompute-energy/1.5"
     r = json.loads((REPO / "tests" / "fixtures" / "conformant-v1.1.json")
                    .read_text())
-    assert r["schema_version"] == "ecocompute-energy/1.4"
+    assert r["schema_version"] == "ecocompute-energy/1.5"
+    jsonschema.validate(r, SCHEMA)
+    r["schema_version"] = "ecocompute-energy/1.4"
     jsonschema.validate(r, SCHEMA)
     r["schema_version"] = "ecocompute-energy/1.3"
     jsonschema.validate(r, SCHEMA)
     assert ecc._check_against_schema(r, SCHEMA) == []
+
+
+def test_measured_power_trace_run_clears_dataset_eligible(tmp_path, monkeypatch):
+    """R2 contract from the real run() path: default measured fields plus
+    --power_trace sidecars written next to the report reach dataset-eligible."""
+    sys.path.insert(0, str(REPO / "tools"))
+    import validate  # noqa: E402
+
+    fake_versions = dict(ecc.reference_pins())
+    monkeypatch.setattr(ecc, "_pkg_version", lambda name: fake_versions.get(name))
+    fake_nvml = types.ModuleType("pynvml")
+    fake_nvml.nvmlInit = lambda: None
+    fake_nvml.nvmlSystemGetDriverVersion = lambda: b"550.54.14"
+    fake_nvml.nvmlShutdown = lambda: None
+    monkeypatch.setitem(sys.modules, "pynvml", fake_nvml)
+
+    primary_samples = [(0.0, 0.0), (0.1, 2001.92)]   # 100.096 J trapezoid
+    fp16_samples = [(0.0, 0.0), (0.1, 1536.0)]       # 76.8 J trapezoid
+
+    def fake_measure(model_name, precision, batch_size, tokens, iterations,
+                     warmup, hz, **kw):
+        if precision == "FP16":
+            samples = fp16_samples
+            return _measured(
+                energy_per_token_mj=30.0, total_energy_joules=76.8,
+                dropped_samples=0, sample_rate_achieved_hz=10.0,
+                thermal=_arm_thermal(), power_trace={
+                    "samples": samples, "phases": {"load_start_s": 0.0},
+                    "dropped_samples": 0, "window_samples": samples,
+                    "window_dropped_samples": 0})
+        samples = primary_samples
+        return _measured(
+            dropped_samples=0, sample_rate_achieved_hz=10.0,
+            thermal=_arm_thermal(), power_trace={
+                "samples": samples, "phases": {"load_start_s": 0.0},
+                "dropped_samples": 0, "window_samples": samples,
+                "window_dropped_samples": 0})
+
+    _wire_fake_session(monkeypatch, fake_measure)
+    ns = _ns(gpu_arch="ada", params_b=1.1, precision="NF4",
+             output_dir=str(tmp_path), dry_run=False, power_trace=True,
+             arm_seed=11, thermal_mode="cold")
+    report = ecc.run(ns)
+    jsonschema.validate(report, SCHEMA)
+    assert report["engine"]["name"] == "transformers"
+    assert report["measurement"]["integration"]["method"] == "trapezoid"
+    assert report["results"]["dropped_samples"] == 0
+    assert report["results"]["fp16_dropped_samples"] == 0
+    verdict, viol, _ = validate.validate_report(
+        report, SCHEMA, "dataset-eligible", report_dir=tmp_path)
+    assert verdict == "dataset-eligible", viol
+
+
+def test_builtin_schema_checker_enforces_exclusive_minimum():
+    fixture = json.loads(
+        (REPO / "tests" / "fixtures" / "conformant-v1.1.json").read_text())
+    bad = json.loads(json.dumps(fixture))
+    bad["workload"]["params_b"] = 0
+    errs = ecc._check_against_schema(bad, SCHEMA)
+    assert any("exclusiveMinimum" in e for e in errs), errs
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(bad, SCHEMA)
+    bad["workload"]["params_b"] = 0.001
+    assert ecc._check_against_schema(bad, SCHEMA) == []
