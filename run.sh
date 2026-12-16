@@ -33,22 +33,36 @@ PRECISION="NF4"
 DRY_RUN=0
 
 # --------------------------------------------------------------- model map --
-# Maps shorthand names to "hf_id params_b". Add new models here.
-declare -A MODEL_MAP=(
-  ["tinyllama-1.1b"]="TinyLlama/TinyLlama-1.1B-Chat-v1.0 1.1"
-  ["tinyllama"]="TinyLlama/TinyLlama-1.1B-Chat-v1.0 1.1"
-  ["qwen2-1.5b"]="Qwen/Qwen2-1.5B-Instruct 1.5"
-  ["qwen2.5-1.5b"]="Qwen/Qwen2.5-1.5B-Instruct 1.5"
-  ["qwen2.5-3b"]="Qwen/Qwen2.5-3B-Instruct 3"
-  ["qwen2.5-3b-instruct"]="Qwen/Qwen2.5-3B-Instruct 3"
-  ["qwen2.5-7b"]="Qwen/Qwen2.5-7B-Instruct 7"
-  ["phi-3-mini"]="microsoft/Phi-3-mini-4k-instruct 3.8"
-  ["phi-3"]="microsoft/Phi-3-mini-4k-instruct 3.8"
-  ["yi-1.5-6b"]="01-ai/Yi-1.5-6B-Chat 6"
-  ["yi-6b"]="01-ai/Yi-1.5-6B-Chat 6"
-  ["mistral-7b"]="mistralai/Mistral-7B-Instruct-v0.2 7"
-  ["mistral"]="mistralai/Mistral-7B-Instruct-v0.2 7"
-)
+# No bash 4-only syntax (associative arrays or case-conversion parameter
+# expansions): macOS ships bash 3.2 as /bin/bash and `curl ... | bash` runs
+# this script with it. Maps shorthand names to "hf_id params_b".
+lookup_model() {
+  case "$1" in
+    tinyllama-1.1b|tinyllama) echo "TinyLlama/TinyLlama-1.1B-Chat-v1.0 1.1" ;;
+    qwen2-1.5b) echo "Qwen/Qwen2-1.5B-Instruct 1.5" ;;
+    qwen2.5-1.5b) echo "Qwen/Qwen2.5-1.5B-Instruct 1.5" ;;
+    qwen2.5-3b|qwen2.5-3b-instruct) echo "Qwen/Qwen2.5-3B-Instruct 3" ;;
+    qwen2.5-7b) echo "Qwen/Qwen2.5-7B-Instruct 7" ;;
+    phi-3-mini|phi-3) echo "microsoft/Phi-3-mini-4k-instruct 3.8" ;;
+    yi-1.5-6b|yi-6b) echo "01-ai/Yi-1.5-6B-Chat 6" ;;
+    mistral-7b|mistral) echo "mistralai/Mistral-7B-Instruct-v0.2 7" ;;
+    *) return 1 ;;
+  esac
+}
+
+KNOWN_MODELS="mistral
+mistral-7b
+phi-3
+phi-3-mini
+qwen2-1.5b
+qwen2.5-1.5b
+qwen2.5-3b
+qwen2.5-3b-instruct
+qwen2.5-7b
+tinyllama
+tinyllama-1.1b
+yi-1.5-6b
+yi-6b"
 
 # ------------------------------------------------------------ argument parse --
 show_help() {
@@ -100,7 +114,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --model)
       [ $# -ge 2 ] || { echo "[error] --model requires a value" >&2; exit 1; }
-      MODEL_SHORT="${2,,}"  # lowercase
+      MODEL_SHORT="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
       shift 2 ;;
     --model-id)
       [ $# -ge 2 ] || { echo "[error] --model-id requires a value" >&2; exit 1; }
@@ -112,7 +126,7 @@ while [ $# -gt 0 ]; do
       shift 2 ;;
     --precision)
       [ $# -ge 2 ] || { echo "[error] --precision requires a value" >&2; exit 1; }
-      PRECISION="${2^^}"  # uppercase
+      PRECISION="$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')"
       shift 2 ;;
     --dry-run|--dry_run)
       DRY_RUN=1
@@ -131,16 +145,18 @@ if [ -n "$MODEL_ID" ]; then
   [ -n "$PARAMS_B" ] || { echo "[error] --model-id requires --params-b" >&2; exit 1; }
 elif [ -n "$MODEL_SHORT" ]; then
   # Look up shorthand
-  if [ -n "${MODEL_MAP[$MODEL_SHORT]+x}" ]; then
-    read -r MODEL_ID PARAMS_B <<< "${MODEL_MAP[$MODEL_SHORT]}"
+  if MAPPED="$(lookup_model "$MODEL_SHORT")"; then
+    MODEL_ID="${MAPPED% *}"
+    PARAMS_B="${MAPPED##* }"
   else
     # Maybe they passed a full HF ID directly via --model
-    if [[ "$MODEL_SHORT" == *"/"* ]]; then
-      echo "[error] --model '$MODEL_SHORT' looks like a full HuggingFace ID. Use --model-id instead, and provide --params-b." >&2
-      exit 1
-    fi
+    case "$MODEL_SHORT" in
+      */*)
+        echo "[error] --model '$MODEL_SHORT' looks like a full HuggingFace ID. Use --model-id instead, and provide --params-b." >&2
+        exit 1 ;;
+    esac
     echo "[error] unknown model '$MODEL_SHORT'. Known models:" >&2
-    for k in "${!MODEL_MAP[@]}"; do echo "  $k" >&2; done | sort >&2
+    printf '%s\n' "$KNOWN_MODELS" | while IFS= read -r k; do echo "  $k"; done >&2
     echo "Or use --model-id with a full HuggingFace ID + --params-b." >&2
     exit 1
   fi

@@ -933,6 +933,19 @@ def test_sidecar_achieved_rate_must_match_the_declared_rate(tmp_path):
     assert any("§4.1.2]" in v for v in viol), viol
 
 
+def test_achieved_rate_just_below_10hz_is_flagged_without_tolerance(tmp_path):
+    """Protocol 4.1.2's floor is strict. Sidecar timestamps implying 9.5-9.9 Hz
+    behind a declared 10 Hz must fail, not pass through a 5% tolerance."""
+    for dt in (0.101, 0.102, 0.105):  # 9.90, 9.80, 9.52 Hz over 10 intervals
+        rows = [(round(i * dt, 3), 1.5) for i in range(11)]
+        r = _conformant_l0_report(tmp_path, rows=rows)
+        verdict, viol, _ = validate.validate_report(
+            r, SCHEMA, "v1.1-core", report_dir=tmp_path)
+        assert verdict == "schema-valid", viol
+        joined = "\n".join(viol)
+        assert "§4.1.2]" in joined and "below the 10 Hz minimum" in joined, joined
+
+
 def test_achieved_rate_below_a_higher_declared_rate_is_flagged(tmp_path):
     """10 Hz of actual samples behind a declared 20 Hz window: above the
     10 Hz floor, so only the declared-vs-achieved comparison catches it."""

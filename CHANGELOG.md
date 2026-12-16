@@ -15,6 +15,26 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
 Follow-up to the H1–H5 review; release pins stay on `schema-1.4-r12` until the
 next release is cut.
 
+- **Portable `run.sh` (bash 3.2).** The one-liner wrapper no longer uses bash
+  4-only syntax (`declare -A`, `${var,,}`, `${var^^}`, here-string): the model
+  map is a `case` lookup, case conversion uses `tr`, and `--dry-run` still
+  exercises the parser. macOS `/bin/bash` 3.2 can run it.
+- **Strict 10 Hz achieved-rate floor.** `tools/validate.py` no longer applies a
+  5% engineering tolerance to sidecar timestamps: an achieved rate below
+  10.0 Hz (e.g. 9.8 Hz behind a declared 10 Hz) violates 4.1.2, matching the
+  protocol. `TECHNICAL.md` records the current-main validator hash next to
+  the unchanged `schema-1.4-r12` release validator hash.
+- **Schema-checker parity.** Regression tests compare the container's built-in
+  schema check (`entrypoint._check_against_schema`) with the standalone
+  validator's (`validate._builtin_schema_errors`) on the shipped fixture,
+  keyword mutations and an unknown-keyword schema, so the two fallbacks cannot
+  drift independently.
+- **No deprecated `utcnow()`.** `provenance`/report timestamps use
+  `datetime.now(timezone.utc)` and keep the `...Z` suffix.
+- **CI hardening.** External GitHub Actions are pinned to commit SHAs with
+  version comments and workflows declare a read-only top-level `permissions`
+  block; shellcheck now covers `run.sh` too.
+
 - **H1 decode-only measurement window.** `entrypoint.py` now prefills the
   prompt once per arm outside the power-sampler window and each measured
   iteration decodes 256 tokens from the cached KV prefix (rewound to the prompt

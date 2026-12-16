@@ -6,13 +6,16 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   ruff:
     name: ruff (syntax / undefined names)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.10"
       - run: pip install -r requirements-dev.txt
@@ -22,14 +25,14 @@ jobs:
     name: contract tests (no GPU)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.10"
       - run: pip install -r requirements-dev.txt
       - run: pytest -q tests
-      - name: shellcheck quickstart.sh
-        run: sudo apt-get update && sudo apt-get install -y shellcheck && shellcheck quickstart.sh
+      - name: shellcheck shell scripts
+        run: sudo apt-get update && sudo apt-get install -y shellcheck && shellcheck quickstart.sh run.sh
       # A CRLF line ending in any shell script breaks `curl ... | bash` on
       # Linux with "pipefail: invalid option name" (found by an external
       # reproducer, 2026-10-28). .gitattributes pins eol=lf on checkout;
@@ -46,8 +49,8 @@ jobs:
     name: release pins agree
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.10"
       # quickstart.sh, run.sh and the docs each spell the tag out; they had
@@ -59,7 +62,7 @@ jobs:
     name: CPU image + MLCube contract
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Build the CPU verification image
         run: docker build -f Dockerfile.cpu -t ecocompute/mlcube-energy:cpu --build-arg ECOMPUTE_CODE_COMMIT=${{ github.sha }} --build-arg ECOMPUTE_IMAGE_REF=ecocompute/mlcube-energy:cpu .
       # No GPU on the runner, so this exercises the container contract (mounts,
@@ -108,11 +111,11 @@ jobs:
     name: MLCube runner path (mlcube run)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # mlcube 0.0.9 pins omegaconf==2.1.0 (no wheels for Python >= 3.12) and
       # still imports distutils (removed in 3.12) — 3.10 it is, matching the
       # python:3.10-slim base image.
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.10"
       # omegaconf 2.1.0 (pinned by mlcube 0.0.9) ships invalid metadata

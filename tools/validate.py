@@ -1067,10 +1067,9 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                                                 m.get("sample_rate_hz"))
                                     if isinstance(x, (int, float))
                                     and not isinstance(x, bool) and x > 0]
-                                # 10 Hz floor with 5% engineering tolerance:
-                                # sleep-drift on a healthy 10 Hz sampler
-                                # reads 9.8-10.0, never 9.5 or below.
-                                if achieved < 10.0 * 0.95:
+                                # Protocol 4.1.2's 10 Hz floor is strict:
+                                # the timestamps must imply at least 10 Hz.
+                                if achieved < 10.0:
                                     v.append(Violation(
                                         "1.2", f"{tag}: the sidecar "
                                         f"timestamps imply {achieved:.2f} Hz "

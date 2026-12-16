@@ -1587,7 +1587,8 @@ def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
             "warmup/iterations loop and does not apply LoadGen timing constraints, so "
             "results are a supplemental energy methodology, not a certified benchmark."
         ),
-        "timestamp_utc": datetime.datetime.utcnow().isoformat() + "Z",
+        "timestamp_utc": datetime.datetime.now(
+            datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
         "system_under_test": {
             "gpu": (measured or {}).get("gpu_name") or p.get("amd_gpu_name")
                    or REFERENCE["gpu_label"].get(arch, p["gpu_arch"]),

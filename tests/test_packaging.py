@@ -113,3 +113,33 @@ def test_current_facing_copy_does_not_claim_release_immutability():
         assert "immutable once published" not in text, name
         assert "pinned, immutable" not in text, name
     assert "tag-pinned" in _read("quickstart.sh")
+
+
+def test_run_sh_uses_no_bash4_only_syntax():
+    """macOS ships bash 3.2 as /bin/bash; `curl ... | bash` runs run.sh there.
+    Associative arrays and case-conversion parameter expansions abort with
+    'bad substitution' on 3.2, so the script must stay portable."""
+    rs = _read("run.sh")
+    assert "declare -A" not in rs
+    assert not re.search(r"\$\{[A-Za-z_][A-Za-z0-9_]*(\^\^|,,)", rs)
+    assert "<<<" not in rs
+    assert "lookup_model()" in rs
+    assert "tr '[:upper:]' '[:lower:]'" in rs
+    assert "tr '[:lower:]' '[:upper:]'" in rs
+    for short in ("tinyllama-1.1b", "qwen2.5-3b", "qwen2.5-7b",
+                  "phi-3-mini", "yi-1.5-6b", "mistral-7b"):
+        assert short in rs, short
+
+
+def test_workflows_pin_actions_to_shas_and_restrict_permissions():
+    workflows = sorted((REPO / ".github" / "workflows").glob("*.yml"))
+    assert workflows
+    for path in workflows:
+        text = path.read_text(encoding="utf-8")
+        uses = re.findall(r"(?m)^\s*(?:-\s+)?uses:\s*([^\s#]+)", text)
+        assert uses, path.name
+        for ref in uses:
+            if ref.startswith("./"):
+                continue
+            assert re.match(r"^[^@]+@[0-9a-f]{40}$", ref), (path.name, ref)
+        assert re.search(r"(?m)^permissions:\s*\n\s+contents:\s*read\s*$", text), path.name
