@@ -273,7 +273,7 @@ if [ "$MODE" = native ]; then
 
   if [ -d "$SRC/.git" ]; then
     if git -C "$SRC" fetch --tags origin "$REPO_REF"; then
-      target=$(git -C "$SRC" rev-parse FETCH_HEAD^{commit})
+      target=$(git -C "$SRC" rev-parse 'FETCH_HEAD^{commit}')
       current=$(git -C "$SRC" rev-parse --verify HEAD 2>/dev/null || true)
       if [ "$current" = "$target" ]; then
         say "$SRC is already at '$REPO_REF' ($target); keeping it as-is"

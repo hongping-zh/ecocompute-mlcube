@@ -97,7 +97,7 @@ def test_quickstart_updates_existing_checkouts_in_place_without_deleting_them():
     assert 'rm -rf "$SRC"' not in qs
     assert "recloning" not in qs
     # Compare commits, not branch names: tag checkouts are detached HEADs.
-    assert "rev-parse FETCH_HEAD^{commit}" in qs
+    assert "rev-parse 'FETCH_HEAD^{commit}'" in qs
     assert "checkout --detach FETCH_HEAD" in qs
     assert "merge --ff-only FETCH_HEAD" in qs
     # A non-git ECOCOMPUTE_SRC must stop with guidance, never be removed.
