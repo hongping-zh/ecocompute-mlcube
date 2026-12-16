@@ -45,7 +45,7 @@ Every report the CLI emits is machine-checked against Protocol v1.1 (`tools/vali
 ## Quick start — 3 commands
 
 ```bash
-# 1. Download the script from an immutable release
+# 1. Download the script from a tag-pinned, checksummed release
 curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r12/quickstart.sh
 curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r12/SHA256SUMS
 
@@ -59,7 +59,9 @@ bash quickstart.sh
 **What you get:**
 - `ecocompute-out/energy.json` — your measurement (NVML energy, throughput, perplexity)
 - A link to overlay your point on the published crossover curve at [quantenergy.tech](https://quantenergy.tech/?tab=run)
-- Supply-chain guarantees: checksummed script, non-root container; SBOM release asset (r3, r6 and r7 ship one; r4/r5 did not — regenerate per release, see CONTRIBUTING)
+- Supply-chain guarantees: script pinned to the release tag and checksum-verified (re-uploads of a release asset are recorded in the release notes; same-release `SHA256SUMS` detects transfer damage, not a publisher replacing both files), non-root container, image pinned by digest; SBOM release asset (r3, r6 and r7 ship one; r4/r5 did not — regenerate per release, see CONTRIBUTING)
+
+**Measurement window (2026-12-16):** current `main` measures decode-only — the prompt is tiled or truncated to `context_length` (2048 tokens) and prefilled once per arm before the power sampler starts, then each measured iteration decodes 256 tokens from the cached KV prefix. The published `schema-1.4-r12` image and quickstart assets predate this change and still re-prefill every iteration; the v1.1.0 anchors are legacy generation-window runs. Neither is directly comparable with a 2048-token decode-only run, so decode-only submissions are a separate class until reference curves are refreshed (see [TECHNICAL.md](TECHNICAL.md), "Context length and measurement-window comparability").
 
 **Exit codes — a measurement is distinguishable from a fallback:** `0` measured (or `--dry_run`), `3` measured but an arm failed (e.g. the FP16 baseline did not fit — the report stands and discloses it as `results.fp16_baseline_error`), `4` no on-device measurement (the report is built from published reference values; pass `--dry_run` to request that deliberately), `5` the written report failed schema validation.
 
@@ -90,7 +92,7 @@ ECOCOMPUTE_BATCH_SIZE=32 bash quickstart.sh
 
 # or the entrypoint directly (native checkout)
 python3 entrypoint.py energy_estimate --model Qwen/Qwen2.5-3B-Instruct --params_b 3 \
-  --precision NF4 --batch_size 32 --output_dir ./ecocompute-out
+  --precision NF4 --batch_size 32 --gpu_arch auto --output_dir ./ecocompute-out
 
 # or the container directly (pinned image)
 docker run --rm --gpus all --user "$(id -u):$(id -g)" \

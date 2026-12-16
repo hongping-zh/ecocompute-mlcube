@@ -10,6 +10,37 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
+## Unreleased (2026-12-16)
+
+Follow-up to the H1–H5 review; release pins stay on `schema-1.4-r12` until the
+next release is cut.
+
+- **H1 decode-only measurement window.** `entrypoint.py` now prefills the
+  prompt once per arm outside the power-sampler window and each measured
+  iteration decodes 256 tokens from the cached KV prefix (rewound to the prompt
+  length between iterations) instead of re-running a full prompt prefill inside
+  every measured `generate` call. `measurement.window_note` / power-trace
+  window notes state the decode-only window. The v1.1.0 anchors and the
+  published r12 assets remain legacy generation-window runs (per-iteration
+  prefill included); 2048-token decode-only runs are a separate comparability
+  class until reference curves are refreshed. `TECHNICAL.md`,
+  `CONTRIBUTING.md`, `docs/backends.md`, README and QUICKSTART updated
+  accordingly.
+- **H3 `gpu_arch` defaults to `auto`.** Calling `entrypoint.py` directly
+  without `--gpu_arch` (or without a parameters file) now resolves the
+  architecture from NVML via `resolve_arch()` instead of silently labeling any
+  NVIDIA card `blackwell`; regression tests cover the default and the
+  resolved report.
+- **H4 release wording.** Current-facing copy no longer calls a release
+  immutable: it is tag-pinned, checksum-verified, and any asset re-upload is
+  recorded in the release notes; same-release `SHA256SUMS` detects transfer
+  damage, while the digest hard-coded in `run.sh` is the anchor.
+- **H5 `quickstart.sh` updates in place.** An existing checkout is fetched and
+  checked out to `ECOCOMPUTE_REF` by comparing commits (`HEAD` vs
+  `FETCH_HEAD^{commit}`, so detached tag checkouts work), never deleted or
+  recloned; a non-git `ECOCOMPUTE_SRC` stops with guidance instead of being
+  removed with `rm -rf`. Venv and model caches inside the checkout survive.
+
 ## schema-1.4-r12 (2026-12-16)
 
 Release over r11: the first tagged `schema-1.4-r12`, collecting the post-r11

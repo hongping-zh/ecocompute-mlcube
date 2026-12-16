@@ -145,7 +145,11 @@ for beginner-friendly tasks. Other high-value areas:
 - **Backend diversity** — add llama.cpp, vLLM, or TensorRT-LLM as alternative
   inference backends (currently only bitsandbytes via transformers).
 - **Batch / context coverage** — the variable matrix is empty for batch_size > 1
-  and context_length != 2048. This is the biggest data gap.
+  and context_length != 2048, and the published reference curves still come
+  from legacy generation-window runs (per-iteration prefill on a nominal
+  ~20-token prompt). Decode-only runs at context_length = 2048 form a new
+  comparability class until those curves are refreshed. This is the biggest
+  data gap.
 - **Schema evolution** — as the protocol matures, the schema will need new fields.
 - **Documentation** — the protocol, number glossary, and limitation statements
   can always be clearer.

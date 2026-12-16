@@ -3,9 +3,10 @@
 
 The repo has no single version constant: quickstart.sh, run.sh and the docs
 each spell the tag out, and they had drifted to r4/r5/r6/r7 at once (an
-external review, 2026-12-12). A release is immutable, so a stale pointer sends
-users to an older asset without any error — exactly how the site's one-liner
-ended up executing the r4 quickstart.
+external review, 2026-12-12). Release assets are tag-pinned and have been
+re-uploaded before, so a stale pointer sends users to an older asset without
+any error — exactly how the site's one-liner ended up executing the r4
+quickstart.
 
 This check is deliberately an equality check, not a "latest tag" check: the
 tag a release PR prepares does not exist yet, and the point is that every

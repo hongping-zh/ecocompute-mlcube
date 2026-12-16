@@ -2149,3 +2149,177 @@ def test_schema_version_is_1_4_and_1_3_reports_stay_valid():
     r["schema_version"] = "ecocompute-energy/1.3"
     jsonschema.validate(r, SCHEMA)
     assert ecc._check_against_schema(r, SCHEMA) == []
+
+
+# --- decode-only measurement helpers (H1) ----------------------------------
+
+def test_load_params_defaults_to_auto_arch_without_a_parameters_file():
+    """Direct entrypoint calls must not bake in an NVIDIA class default: the
+    architecture is resolved from NVML by resolve_arch() unless explicitly set."""
+    p = ecc.load_params(_ns())
+    assert p["gpu_arch"] == "auto"
+    p = ecc.load_params(_ns(gpu_arch="ampere"))
+    assert p["gpu_arch"] == "ampere"
+
+
+def test_run_without_gpu_arch_resolves_auto_instead_of_blackwell(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_probe():
+        calls.append(True)
+        return "NVIDIA A100-SXM4-40GB"
+
+    monkeypatch.setattr(ecc, "probe_gpu_name", fake_probe)
+    monkeypatch.setattr(ecc, "probe_amd_gpu_name", lambda: None)
+    monkeypatch.setattr(ecc, "gpu_available", lambda: False)
+    ecc.run(_ns(params_b=3.0, precision="NF4", output_dir=str(tmp_path), dry_run=False))
+    report = json.loads((tmp_path / "energy.json").read_text())
+    assert calls, "resolve_arch() must consult NVML when gpu_arch defaults to auto"
+    assert report["system_under_test"]["gpu_arch"] == "ampere"
+
+
+class _FakeTensor:
+    def __init__(self, shape, value=None):
+        self.shape = tuple(shape)
+        self.value = value
+        self.device = "cuda:0"
+
+
+class _FakeToken:
+    def __init__(self, value):
+        self.value = value
+        self.device = "cuda:0"
+
+
+class _FakeLogits:
+    def __init__(self, token):
+        self._token = token
+
+    def __getitem__(self, key):
+        return self
+
+    def argmax(self, dim=-1, keepdim=True):
+        return _FakeToken((self._token.value + 1) % 11)
+
+
+class _FakeCache:
+    def __init__(self, length):
+        self.length = length
+        self.crop_lengths = []
+
+    def crop(self, length):
+        self.crop_lengths.append(length)
+        self.length = length
+
+
+class _FakeOut:
+    def __init__(self, cache, logits):
+        self.past_key_values = cache
+        self.logits = logits
+
+
+class _FakeDecodeModel:
+    def __init__(self, cache):
+        self.cache = cache
+        self.calls = []
+
+    def __call__(self, **kw):
+        cache = kw["past_key_values"]
+        token = kw["input_ids"]
+        mask = kw["attention_mask"]
+        pos = kw["position_ids"]
+        assert cache is self.cache
+        assert mask.shape[1] == cache.length + 1
+        assert pos.value == cache.length, (pos.value, cache.length)
+        self.calls.append((pos.value, mask.shape[1], token.value))
+        cache.length += 1
+        return _FakeOut(cache, _FakeLogits(token))
+
+
+class _FakeTorch:
+    long = "long"
+
+    @staticmethod
+    def full(shape, value, dtype=None, device=None):
+        return _FakeTensor(shape, value)
+
+    @staticmethod
+    def ones(shape, dtype=None, device=None):
+        return _FakeTensor(shape)
+
+
+def test_decode_cached_decodes_exactly_tokens_steps_and_rewinds_cache():
+    prompt_len, tokens, batch = 5, 3, 1
+    cache = _FakeCache(prompt_len)
+    model = _FakeDecodeModel(cache)
+    seed = _FakeToken(0)
+
+    cache, last, produced = ecc._decode_cached(
+        model, cache, seed, prompt_len, tokens, batch, _FakeTorch())
+    assert produced == 3
+    assert last.value == 3
+    assert cache.length == prompt_len + tokens
+    assert model.calls == [
+        (5, 6, 0),
+        (6, 7, 1),
+        (7, 8, 2),
+    ]
+
+    # A second iteration rewinds to the cached prompt prefix and replays the
+    # same positions instead of continuing from the previous tokens.
+    model.calls.clear()
+    cache, last, produced = ecc._decode_cached(
+        model, cache, seed, prompt_len, tokens, batch, _FakeTorch())
+    assert produced == 3 and last.value == 3
+    assert cache.crop_lengths == [prompt_len, prompt_len]
+    assert model.calls == [(5, 6, 0), (6, 7, 1), (7, 8, 2)]
+
+
+def test_decode_cached_counts_tokens_across_batch_and_zero_steps():
+    cache = _FakeCache(4)
+    model = _FakeDecodeModel(cache)
+    cache, last, produced = ecc._decode_cached(
+        model, cache, _FakeToken(9), 4, 2, 4, _FakeTorch())
+    assert produced == 8
+    assert len(model.calls) == 2
+    assert last.value == (9 + 2) % 11
+    calls_before = len(model.calls)
+    cache, last, produced = ecc._decode_cached(
+        model, cache, _FakeToken(9), 4, 0, 4, _FakeTorch())
+    assert produced == 0 and len(model.calls) == calls_before
+    assert cache.length == 4
+
+
+def test_prefill_for_decode_returns_cache_and_greedy_seed():
+    cache = _FakeCache(0)
+
+    class _PrefillModel:
+        def __call__(self, **kw):
+            assert kw["use_cache"] is True
+            cache.length = kw["input_ids"].shape[1]
+            return _FakeOut(cache, _FakeLogits(_FakeToken(4)))
+
+    input_ids = _FakeTensor((1, 6))
+    out_cache, seed = ecc._prefill_for_decode(_PrefillModel(), input_ids, _FakeTensor((1, 6)))
+    assert out_cache.length == 6
+    assert seed.value == 5
+
+
+def test_crop_past_key_values_supports_new_and_legacy_caches():
+    cache = _FakeCache(9)
+    same = ecc._crop_past_key_values(cache, 5)
+    assert same is cache and cache.crop_lengths == [5] and cache.length == 5
+
+    class _LegacyTensor:
+        ndim = 4
+
+        def __init__(self, length):
+            self.length = length
+
+        def __getitem__(self, idx):
+            return _LegacyTensor(idx[2].stop)
+
+    legacy = (("k", "v"), (_LegacyTensor(9), _LegacyTensor(9)))
+    cropped = ecc._crop_past_key_values(legacy, 4)
+    assert cropped[0] == ("k", "v")
+    assert cropped[1][0].length == 4 and cropped[1][1].length == 4

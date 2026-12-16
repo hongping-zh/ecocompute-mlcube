@@ -970,10 +970,81 @@ def _fit_prompt_to_context_length(tok, text, context_length):
     return (ids * reps)[:context_length]
 
 
+def _crop_past_key_values(cache, length):
+    """Truncate a KV cache to its first ``length`` positions.
+
+    ``DynamicCache.crop`` mutates newer transformers caches; older versions
+    return a tuple of per-layer (key, value) tensors, which is rebuilt here.
+    """
+    if cache is None:
+        return cache
+    crop = getattr(cache, "crop", None)
+    if callable(crop):
+        crop(length)
+        return cache
+    if isinstance(cache, tuple):
+        cropped = []
+        for layer in cache:
+            if isinstance(layer, (tuple, list)):
+                cropped.append(tuple(
+                    t[:, :, :length, :] if getattr(t, "ndim", None) == 4 else t
+                    for t in layer))
+            else:
+                cropped.append(layer)
+        return tuple(cropped)
+    return cache
+
+
+def _prefill_for_decode(model, input_ids, attention_mask):
+    """Prefill the prompt once and return (kv_cache, first-greedy-token seed).
+
+    The prefill is deliberately outside the power-sampler window: the measured
+    loop only consumes the cached prefix and decodes new tokens.
+    """
+    out = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=True)
+    cache = getattr(out, "past_key_values", None)
+    if cache is None:
+        raise RuntimeError("model did not return a KV cache (use_cache=True)")
+    seed = out.logits[:, -1, :].argmax(dim=-1, keepdim=True)
+    return cache, seed
+
+
+def _decode_cached(model, cache, seed_token, prompt_len, tokens, batch_size, torch):
+    """Run exactly ``tokens`` greedy decode steps on a cached prompt prefix.
+
+    Each step feeds one new token with explicit position_ids/attention_mask,
+    matching a single-stream ``model.generate`` decode pass without re-running
+    the prompt prefill. The cache is rewound to ``prompt_len`` first so repeated
+    iterations all decode from the same prefill state. Returns
+    ``(cache, last_token, tokens_generated)``.
+    """
+    cache = _crop_past_key_values(cache, prompt_len)
+    next_token = seed_token
+    total_new = 0
+    for step in range(int(tokens)):
+        position_ids = torch.full(
+            (batch_size, 1), prompt_len + step, dtype=torch.long,
+            device=next_token.device)
+        attention_mask = torch.ones(
+            (batch_size, prompt_len + step + 1), dtype=torch.long,
+            device=next_token.device)
+        out = model(input_ids=next_token, attention_mask=attention_mask,
+                    position_ids=position_ids, past_key_values=cache,
+                    use_cache=True)
+        cache = out.past_key_values
+        next_token = out.logits[:, -1, :].argmax(dim=-1, keepdim=True)
+        total_new += batch_size
+    return cache, next_token, total_new
+
+
 def measure_once(model_name, precision, batch_size, tokens, iterations, warmup, hz,
                  quality=None, trace=False, context_length=2048, thermal_mode="cold",
                  cooldown_idle=None, cooldown_max_s=DEFAULT_COOLDOWN_MAX_S):
     """Load, (quantize,) warm up, then measure energy over `iterations` decode runs.
+
+    The prompt is prefilled once outside the power-sampler window; each measured
+    iteration decodes ``tokens`` new tokens from that cached prefix (KV-cache
+    reuse, no per-iteration prefill), so the reported energy is decode-only.
 
     Raises PowerUnsupportedError if the card cannot report power, so the caller can
     fall back to the published-dataset reference path instead of crashing.
@@ -1058,14 +1129,18 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
         ids = _fit_prompt_to_context_length(
             tok, "Explain in detail how large language models work.", context_length)
         input_ids = torch.tensor([ids] * batch_size, dtype=torch.long).to("cuda")
-        enc = {"input_ids": input_ids,
-               "attention_mask": torch.ones_like(input_ids)}
+        attention_mask = torch.ones_like(input_ids)
+        prompt_len = int(input_ids.shape[1])
 
-        gen = dict(max_new_tokens=tokens, min_new_tokens=tokens, do_sample=False,
-                   pad_token_id=tok.pad_token_id)
+        # Decode-only protocol: prefill the prompt once (outside the sampler
+        # window), then decode from its KV cache. Warm-up uses the same cached
+        # path as the measured loop so its kernels are the ones warmed.
         with torch.no_grad():
+            cache, seed_token = _prefill_for_decode(model, input_ids, attention_mask)
             for _ in range(warmup):
-                model.generate(**enc, **gen)
+                cache, _, _ = _decode_cached(
+                    model, cache, seed_token, prompt_len, tokens, batch_size, torch)
+            _crop_past_key_values(cache, prompt_len)
         torch.cuda.synchronize()
         if tracer:
             phases["warmup_end_s"] = tracer.elapsed()
@@ -1080,8 +1155,9 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
         total_new = 0
         with torch.no_grad():
             for _ in range(iterations):
-                out = model.generate(**enc, **gen)
-                total_new += (out.shape[1] - enc["input_ids"].shape[1]) * batch_size
+                cache, _, new_tokens = _decode_cached(
+                    model, cache, seed_token, prompt_len, tokens, batch_size, torch)
+                total_new += new_tokens
                 if sampler.error:
                     # Telemetry died mid-window; stop burning GPU time on a run
                     # that can no longer produce a valid integral.
@@ -1367,9 +1443,11 @@ def build_power_trace_block(files, sample_rate_hz):
         "l0_revision": "1.3-r7",
         "window_note": (
             "reported energy = trapezoidal integral of a dedicated sampler running "
-            "within [phases.measure_start_s, phases.measure_end_s] (generation only: "
-            "model load, quantization and warm-up excluded; idle power not "
-            "subtracted). That sampler's own samples are dumped to the "
+            "within [phases.measure_start_s, phases.measure_end_s] (decode-only: "
+            "the prompt is prefilled once before the window and each iteration "
+            "decodes from the cached KV prefix; prefill, model load, "
+            "quantization and warm-up excluded; idle power not subtracted). "
+            "That sampler's own samples are dumped to the "
             "stream=measure_window sidecar, which carries the sha256/bytes/"
             "sample_window/integral fields: the reported figure is re-derivable "
             "from that file bit-for-bit. The whole-run trace (stream=whole_run) spans the run "
@@ -1498,9 +1576,11 @@ def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
             # 4.4: the window definition MUST travel with every energy claim.
             "window": "generation",
             "window_note": (
-                "reported energy integrates the power sampler over the "
-                "generation loop only - model load, quantization and warm-up "
-                "excluded (protocol v1.1 4.4); idle power is not subtracted"
+                "decode-only window: the prompt is prefilled once per arm "
+                "before the sampler starts and each measured iteration decodes "
+                "from that cached KV prefix - prefill, model load, quantization "
+                "and warm-up excluded (protocol v1.1 4.4); idle power is not "
+                "subtracted"
             ),
             "tokens_per_run": int(p.get("tokens", 256)),
             "iterations": int(p.get("iterations", 10)),
@@ -1663,7 +1743,7 @@ def load_params(args):
         p["power_trace"] = True
     p.setdefault("model_name", "TinyLlama/TinyLlama-1.1B-Chat-v1.0")
     p.setdefault("precision", "NF4")
-    p.setdefault("gpu_arch", "blackwell")
+    p.setdefault("gpu_arch", "auto")
     p.setdefault("batch_size", 1)
     p.setdefault("tokens", 256)
     p.setdefault("iterations", 10)
@@ -1857,9 +1937,10 @@ def run(args):
     resolve_arch(p)
     amd_gpu = None if args.dry_run else probe_amd_gpu_name()
     if amd_gpu:
-        # Never let the "blackwell" load_params() default (or an explicit NVIDIA
-        # class) label an AMD host: the fitted energy curves are NVIDIA-only, and
-        # borrowing one would be a cross-vendor extrapolation.
+        # Never let an explicit NVIDIA class label an AMD host: the fitted
+        # energy curves are NVIDIA-only, and borrowing one would be a
+        # cross-vendor extrapolation. (The load_params() default is "auto",
+        # resolved by resolve_arch() before this point.)
         if p.get("gpu_arch") not in (None, "", "auto", "amd-rocm"):
             print("[ecocompute-mlcube] AMD GPU detected (%s): ignoring gpu_arch=%s "
                   "- the fitted energy curves are NVIDIA-only."
@@ -2170,8 +2251,8 @@ def _add_run_args(parser):
     parser.add_argument("--precision", default=None, choices=[None, "FP16", "NF4", "INT8"])
     parser.add_argument("--gpu_arch", default=None,
                        help="turing | ampere | ada | hopper | blackwell, or "
-                            "'auto' (default in the shipped parameters) to "
-                            "detect it from the NVML device name")
+                            "'auto' (default, also without a parameters file) "
+                            "to detect it from the NVML device name")
     parser.add_argument("--batch_size", type=int, default=None)
     parser.add_argument("--params_b", type=float, default=None)
     parser.add_argument("--tokens", type=int, default=None)

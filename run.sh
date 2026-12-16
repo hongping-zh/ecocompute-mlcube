@@ -12,7 +12,11 @@
 #   4. Verifies the checksum
 #   5. Executes quickstart.sh with the right environment variables
 #
-# The pinned release is immutable — once published, its assets never change.
+# The release is pinned by tag; quickstart.sh and SHA256SUMS are fetched from
+# that same release, so the checksum detects transfer damage, not a publisher
+# replacing both files. Releases have been re-uploaded before and each
+# re-upload is recorded in the release notes; the container image is pinned by
+# digest below.
 # Run with --dry-run to see what would happen without executing anything.
 set -euo pipefail
 
@@ -161,7 +165,7 @@ echo "  ────────────────────────
 echo "  Model:     $MODEL_ID"
 echo "  Size:      ${PARAMS_B}B parameters"
 echo "  Precision: $PRECISION (plus FP16 baseline)"
-echo "  Release:   $RELEASE (pinned, immutable)"
+echo "  Release:   $RELEASE (tag-pinned; image digest pinned, quickstart checksum-verified)"
 echo ""
 
 if [ "$DRY_RUN" = "1" ]; then

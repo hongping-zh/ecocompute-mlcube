@@ -211,7 +211,8 @@ Design decisions (settled in [issue #19](https://github.com/hongping-zh/ecocompu
   not `transformers` is a valid measurement but never poolable with the
   v1.1.0 transformers reference curves: the validator rejects it at
   `--profile dataset-eligible` with the same standing as
-  `context_length != 2048` (qualified vs exploratory). Energy deltas are an
+  `context_length != 2048` (core vs exploratory) and legacy generation-window
+  reports. Energy deltas are an
   engine + kernel property, not a model-size property; each comparability
   class pairs against its own engine-internal FP16 baseline (A3).
 
@@ -233,7 +234,8 @@ Design decisions (settled in [issue #19](https://github.com/hongping-zh/ecocompu
    explicitly and record it; a mixed CPU/GPU run's NVML figure covers only the
    sampled GPU package. For vLLM, wait for the engine's decode work and use its
    actual output-token counts. For TensorRT-LLM, keep engine building and
-   compilation outside the generation window. In every case ensure the GPU
+   compilation outside the measurement window (which excludes the prompt
+   prefill too). In every case ensure the GPU
    being measured is the GPU actually executing inference; the current runner
    follows the first `CUDA_VISIBLE_DEVICES` entry (issue #52), but a backend
    that reorders devices must still be checked.

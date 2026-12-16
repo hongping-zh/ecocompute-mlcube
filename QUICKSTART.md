@@ -41,7 +41,7 @@ Complete setup instructions for running EcoCompute energy measurements.
 
 ### Method 1: Quickstart script (recommended)
 
-Download the script from an immutable release, verify checksum, then run:
+Download the script from a tag-pinned, checksummed release, verify checksum, then run:
 
 ```bash
 # Download
@@ -59,7 +59,7 @@ bash quickstart.sh
 ```
 
 **Supply-chain properties:**
-- Script and `SHA256SUMS` are release assets (immutable once published)
+- Script and `SHA256SUMS` are release assets pinned by the release tag; the checksum detects transfer damage, and any asset re-upload is recorded in the release notes (the digest hard-coded in the `run.sh` stub is the stronger pin)
 - Container image published with digest (no `:latest` drift)
 - SBOM (CycloneDX) ships as release asset
 - Container runs as non-root user (`ecocompute`)
@@ -275,7 +275,7 @@ A ROCm build of PyTorch on NVIDIA hardware (the hip-nvcc case) is still measured
 
 | Field | Meaning |
 |---|---|
-| `total_energy_j` | Total joules for the measurement window (decode iterations only) |
+| `total_energy_j` | Total joules for the measurement window (decode-only on current `main`: prefill happens once outside the window; the published r12 image still includes per-iteration prefill) |
 | `tokens` | Total tokens generated (2560 by default: 256 tokens × 10 iterations) |
 | `energy_per_token_mj` | Millijoules per 1000 tokens |
 | `avg_power_watts` | Average power during decode |
@@ -287,6 +287,8 @@ A ROCm build of PyTorch on NVIDIA hardware (the hip-nvcc case) is still measured
 | `quality.perplexity_quantized` | Perplexity of quantized model |
 | `quality.delta_vs_fp16_pct` | Perplexity delta (positive = quantization hurts quality) |
 | `software.matches_reference_pins` | Whether versions match the published pins |
+
+**Window note:** current `main` prefills the 2048-token prompt once per arm outside the power sampler and then runs 10 iterations of 256-token KV-cached decode. The v1.1.0 anchors and `schema-1.4-r12` assets are legacy generation-window runs (per-iteration prefill included); they are not directly comparable with decode-only runs (see [TECHNICAL.md](TECHNICAL.md), "Context length and measurement-window comparability").
 
 ### What "basis" means
 

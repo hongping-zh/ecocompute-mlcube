@@ -2,7 +2,8 @@
 # EcoCompute energy MLCube - zero-configuration runner.
 #
 # Recommended way to run this (verify before you execute - a release is
-# immutable and checksummed; `main` is neither):
+# tag-pinned and checksummed, and any re-upload is recorded in its release
+# notes; `main` is neither pinned nor checksummed):
 #
 #   curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r12/quickstart.sh
 #   curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r12/SHA256SUMS
@@ -10,7 +11,9 @@
 #   bash quickstart.sh
 #
 #   (SHA256SUMS covers just this script, so `sha256sum -c` works in the
-#    download directory. SHA256SUMS.all additionally covers repo files under
+#    download directory. It sits in the same release, so it detects transfer
+#    damage, not a publisher replacing both files; the tag plus the digest
+#    hard-coded in run.sh is what pins the artifact. SHA256SUMS.all covers repo files under
 #    schema/ and tools/ - verify it from the root of a clone of the matching
 #    tag, not from the download directory, since it lists repo-relative paths.)
 #
@@ -67,17 +70,23 @@
 #   ECOCOMPUTE_GPU_ARGS    docker GPU flags (default "--gpus all"; e.g. --gpus "device=1")
 #   ECOCOMPUTE_NO_BUILD=1  fail instead of building locally when the pull fails
 #   ECOCOMPUTE_MODE        docker | native  (default: docker if usable, else native)
-#   ECOCOMPUTE_REF         git ref to clone (default: main). Pin a release tag
+#   ECOCOMPUTE_REF         git ref to fetch (default: main). Pin a release tag
 #                          (e.g. schema-1.4-r12) for a reproducible native run;
-#                          existing checkouts at another ref are re-cloned.
-#   ECOCOMPUTE_SRC         checkout dir for native mode (default: on the data disk)
+#                          an existing checkout is updated in place to that ref
+#                          (fetch + checkout, never deleted, so its venv and
+#                          caches survive, whatever ref it currently has).
+#   ECOCOMPUTE_SRC         checkout dir for native mode (default: on the data disk).
+#                          Must be (or become) a git checkout; it is updated in
+#                          place and never removed, and local changes are left
+#                          untouched (a conflicting update stops with an error).
 #   ECOCOMPUTE_PREFETCH=1  ask the site for its prediction first and print it next
 #                          to your measurement (one HTTPS GET; off by default)
 #   ECOCOMPUTE_QUALITY=0   skip the perplexity probe (on by default; it runs after
 #                          the power sampler stops, so it never enters the energy)
 #   ECOCOMPUTE_POWER_TRACE=1  also write the whole-run power-trace sidecar CSV
 #                          (context for window re-cuts; the reported energy still
-#                          comes from the dedicated generation-window sampler)
+#                          comes from the dedicated decode-only window sampler,
+#                          which prefills the prompt once before sampling)
 #   ECOCOMPUTE_READONLY=1  docker mode: add --read-only and a tmpfs /tmp, so the
 #                          container's filesystem is immutable apart from the two
 #                          mounts above (hardening; report a failure on your host)
@@ -232,10 +241,11 @@ if [ "$DRY_RUN" = 1 ]; then
     if   [ -n "${ECOCOMPUTE_SRC:-}" ]; then SRC="$ECOCOMPUTE_SRC"
     elif [ -d /root/autodl-tmp ];     then SRC=/root/autodl-tmp/ecocompute/src
     else SRC="$HOME/.cache/ecocompute/src"; fi
-    printf '  checkout        : %s  (git clone --depth 1 --branch %s, or update if already there)\n' "$SRC" "$REPO_REF"
+    printf '  checkout        : %s  (existing git checkout is updated in place to %s; never deleted)\n' "$SRC" "$REPO_REF"
     printf '  venv + installs : inside the checkout; pinned requirements from that ref\n'
     printf '  model cache     : on the same disk (the setup script picks the HF cache dir)\n'
-    printf '  commands        : git clone --depth 1 --branch %s https://github.com/hongping-zh/ecocompute-mlcube.git %s\n' "$REPO_REF" "$SRC"
+    printf '  commands        : git clone --depth 1 --branch %s https://github.com/hongping-zh/ecocompute-mlcube.git %s  (first run)\n' "$REPO_REF" "$SRC"
+    printf '                     git -C %s fetch origin %s && git -C %s checkout ...  (later runs, in place)\n' "$SRC" "$REPO_REF" "$SRC"
     printf '                     bash %s/autodl/00_setup.sh   (creates the venv, installs the pins)\n' "$SRC"
     printf '                     %s/entrypoint.py energy_estimate --model %s --params_b %s --precision %s --gpu_arch auto --iterations %s --warmup 2 --output_dir %s %s%s\n' \
       "$SRC" "$MODEL" "$PARAMS_B" "$PRECISION" "$ITERATIONS" "$OUT" "$BATCH_DISPLAY" "${EXTRA_ARGS[*]}"
@@ -261,14 +271,28 @@ if [ "$MODE" = native ]; then
   else SRC="$HOME/.cache/ecocompute/src"
   fi
 
-  if [ -d "$SRC/.git" ] && [ "$(git -C "$SRC" rev-parse --abbrev-ref HEAD 2>/dev/null || echo x)" = "${REPO_REF}" ]; then
-    say "updating $SRC at $REPO_REF"
-    git -C "$SRC" pull --ff-only || warn "could not update the checkout; using it as-is."
-  elif [ -d "$SRC/.git" ]; then
-    say "checkout at $SRC is not at ref '$REPO_REF' - recloning"
-    rm -rf "$SRC"
-    mkdir -p "$(dirname "$SRC")"
-    git clone --depth 1 --branch "$REPO_REF" "$REPO_URL" "$SRC"
+  if [ -d "$SRC/.git" ]; then
+    if git -C "$SRC" fetch --tags origin "$REPO_REF"; then
+      target=$(git -C "$SRC" rev-parse FETCH_HEAD^{commit})
+      current=$(git -C "$SRC" rev-parse --verify HEAD 2>/dev/null || true)
+      if [ "$current" = "$target" ]; then
+        say "$SRC is already at '$REPO_REF' ($target); keeping it as-is"
+      else
+        say "updating $SRC in place to '$REPO_REF' ($target)"
+        branch=$(git -C "$SRC" rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD)
+        if [ "$branch" = "$REPO_REF" ]; then
+          git -C "$SRC" merge --ff-only FETCH_HEAD \
+            || die "$SRC has local commits or changes that conflict with '$REPO_REF'. Resolve them yourself; this script never resets or deletes the checkout."
+        else
+          git -C "$SRC" checkout --detach FETCH_HEAD \
+            || die "could not check out '$REPO_REF' in $SRC (local changes in the way?). Resolve them yourself; this script never resets or deletes the checkout."
+        fi
+      fi
+    else
+      warn "could not fetch '$REPO_REF' into $SRC; using the existing checkout as-is."
+    fi
+  elif [ -e "$SRC" ] && [ -n "$(ls -A "$SRC" 2>/dev/null || true)" ]; then
+    die "$SRC exists but is not a git checkout; point ECOCOMPUTE_SRC at a new or empty directory, or remove/move it yourself (this script never deletes it)."
   else
     say "cloning into $SRC"
     mkdir -p "$(dirname "$SRC")"

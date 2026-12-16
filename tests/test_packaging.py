@@ -90,3 +90,25 @@ def test_technical_pinned_hashes_match_the_files():
     assert schema_pin and val_pin
     assert schema_pin.group(1) == _lf_sha256("schema/energy.schema.json")
     assert val_pin.group(1) == _lf_sha256("tools/validate.py")
+
+
+def test_quickstart_updates_existing_checkouts_in_place_without_deleting_them():
+    qs = _read("quickstart.sh")
+    assert 'rm -rf "$SRC"' not in qs
+    assert "recloning" not in qs
+    # Compare commits, not branch names: tag checkouts are detached HEADs.
+    assert "rev-parse FETCH_HEAD^{commit}" in qs
+    assert "checkout --detach FETCH_HEAD" in qs
+    assert "merge --ff-only FETCH_HEAD" in qs
+    # A non-git ECOCOMPUTE_SRC must stop with guidance, never be removed.
+    assert "not a git checkout" in qs
+    assert "never deleted" in qs
+
+
+def test_current_facing_copy_does_not_claim_release_immutability():
+    for name in ("README.md", "QUICKSTART.md", "run.sh", "quickstart.sh"):
+        text = _read(name).lower()
+        assert "immutable release" not in text, name
+        assert "immutable once published" not in text, name
+        assert "pinned, immutable" not in text, name
+    assert "tag-pinned" in _read("quickstart.sh")
