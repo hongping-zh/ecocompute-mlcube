@@ -959,7 +959,8 @@ def test_vendored_evaluation_text_is_the_one_the_docs_fingerprint():
 
 def _measured(ppl=None, **over):
     # total = per-token x tokens (39.1 x 2560 = 100.096 J) so the synthetic
-    # measurement closes the §4.7.7 headline chain.
+    # measurement closes the §4.7.7 headline chain; throughput is derived
+    # from power / per-token energy (§4.7.9) unless the caller overrides it.
     m = {"total_energy_joules": 100.096, "tokens_generated": 2560,
          "energy_per_token_mj": 39.1, "avg_power_watts": 300.0,
          "throughput_tokens_per_s": 100.0, "gpu_name": "NVIDIA GeForce RTX 4090",
@@ -968,6 +969,12 @@ def _measured(ppl=None, **over):
         m["quality"] = {"perplexity": ppl, "mean_nll": 2.0,
                         "tokens_evaluated": 15000, "windows": 15, "seq_len": 1024}
     m.update(over)
+    if "throughput_tokens_per_s" not in over:
+        e_mj = m.get("energy_per_token_mj")
+        p_w = m.get("avg_power_watts")
+        if (isinstance(e_mj, (int, float)) and e_mj > 0
+                and isinstance(p_w, (int, float))):
+            m["throughput_tokens_per_s"] = round(p_w * 1000.0 / e_mj, 4)
     return m
 
 
@@ -2051,3 +2058,94 @@ def test_exit_5_is_reachable_when_the_written_report_is_schema_invalid(monkeypat
     with pytest.raises(SystemExit) as exc:
         ecc.main()
     assert exc.value.code == 5
+
+
+# --- r12: per-card reference fits + schema 1.4 version gate ------------------
+
+def _expected_delta(params_b, dc):
+    if dc.get("Nstar") is None:
+        return float(dc["A"])
+    x = params_b / dc["Nstar"]
+    return float(dc["A"]) - float(dc["S"]) * (x / (1.0 + x))
+
+
+def test_reference_estimate_uses_the_per_card_fit_when_the_card_is_known():
+    for card, arch, precision, params_b in (
+            ("RTX 4090", "ada", "NF4", 3.0),
+            ("RTX 4090", "ada", "INT8", 1.1),
+            ("RTX 4090D", "ada", "NF4", 1.1),
+            ("NVIDIA GeForce RTX 4090", "ada", "NF4", 3.0),
+            ("NVIDIA GeForce RTX 4090 D", "ada", "NF4", 1.1)):
+        ref = ecc.reference_estimate(params_b, arch, precision, card=card)
+        key = ("RTX 4090D" if "4090d" in card.lower().replace(" ", "")
+               else "RTX 4090")
+        dc = ecc.REFERENCE["per_card"][arch][key][precision]
+        fp16_mj, _ = ecc._interp_loglog(
+            ecc.REFERENCE["fp16_energy"][arch]["anchors"], params_b)
+        delta = _expected_delta(params_b, dc)
+        assert ref["vs_fp16_energy_pct"] == pytest.approx(round(delta, 1))
+        assert ref["energy_per_token_mj"] == pytest.approx(
+            round(fp16_mj * (1.0 + delta / 100.0), 2))
+        assert ref["fp16_energy_per_token_mj"] == pytest.approx(round(fp16_mj, 2))
+
+
+def test_per_card_and_class_reference_disagree_where_the_card_does():
+    cls = ecc.reference_estimate(3.0, "ada", "NF4")
+    r4090 = ecc.reference_estimate(3.0, "ada", "NF4", card="RTX 4090")
+    r4090d = ecc.reference_estimate(3.0, "ada", "NF4", card="RTX 4090D")
+    assert r4090d["vs_fp16_energy_pct"] > cls["vs_fp16_energy_pct"] > r4090["vs_fp16_energy_pct"]
+
+
+def test_unknown_card_or_missing_precision_falls_back_to_the_class_curve():
+    cls_nf4 = ecc.reference_estimate(3.0, "ada", "NF4")
+    assert ecc.reference_estimate(3.0, "ada", "NF4", card="RTX 5090") == cls_nf4
+    assert ecc.reference_estimate(3.0, "ada", "NF4", card=None) == cls_nf4
+    assert ecc.reference_estimate(3.0, "ada", "NF4", card="") == cls_nf4
+    # FP16 absolute energy has no per-card fit: unchanged by the card
+    assert (ecc.reference_estimate(3.0, "ada", "FP16", card="RTX 4090")
+            == ecc.reference_estimate(3.0, "ada", "FP16"))
+    # RTX 4090D has no INT8 fit: falls back to the pooled INT8 curve
+    assert (ecc.reference_estimate(1.1, "ada", "INT8", card="RTX 4090D")
+            == ecc.reference_estimate(1.1, "ada", "INT8"))
+    # no per-card block for other architectures
+    assert (ecc.reference_estimate(3.0, "blackwell", "NF4", card="RTX 5090")
+            == ecc.reference_estimate(3.0, "blackwell", "NF4"))
+
+
+def test_per_card_range_grades_interpolation_vs_extrapolation():
+    # 7B is inside the class range (n_max 7.0) but beyond RTX 4090D's 3.0B
+    ref = ecc.reference_estimate(7.0, "ada", "NF4", card="RTX 4090D")
+    assert ref["basis"] == "extrapolated"
+    ref = ecc.reference_estimate(1.1, "ada", "NF4", card="RTX 4090D")
+    assert ref["basis"] == "interpolated"
+    ref = ecc.reference_estimate(7.0, "ada", "NF4", card="RTX 4090")
+    assert ref["basis"] == "interpolated"
+    assert ecc.match_card("ada", "NVIDIA GeForce RTX 4090") == "RTX 4090"
+    assert ecc.match_card("ada", "NVIDIA GeForce RTX 4090 D") == "RTX 4090D"
+    assert ecc.match_card("ada", "NVIDIA Tesla T4") is None
+    assert ecc.match_card("ada", None) is None
+    assert ecc.match_card("blackwell", "NVIDIA GeForce RTX 5090") is None
+
+
+def test_no_gpu_fallback_uses_the_detected_card_fit(tmp_path, monkeypatch):
+    monkeypatch.setattr(ecc, "probe_amd_gpu_name", lambda: None)
+    monkeypatch.setattr(ecc, "probe_gpu_name",
+                        lambda: "NVIDIA GeForce RTX 4090 D")
+    ecc.run(_ns(gpu_arch="ada", params_b=3.0, precision="NF4",
+                output_dir=str(tmp_path), dry_run=False))
+    report = json.loads((tmp_path / "energy.json").read_text())
+    res = report["results"]
+    assert res["basis"] == "interpolated"
+    assert res["vs_fp16_energy_pct"] == 25.7
+    assert res["energy_per_token_mj"] == 4235.68
+
+
+def test_schema_version_is_1_4_and_1_3_reports_stay_valid():
+    assert ecc.SCHEMA_VERSION == "ecocompute-energy/1.4"
+    r = json.loads((REPO / "tests" / "fixtures" / "conformant-v1.1.json")
+                   .read_text())
+    assert r["schema_version"] == "ecocompute-energy/1.4"
+    jsonschema.validate(r, SCHEMA)
+    r["schema_version"] = "ecocompute-energy/1.3"
+    jsonschema.validate(r, SCHEMA)
+    assert ecc._check_against_schema(r, SCHEMA) == []

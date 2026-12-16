@@ -133,3 +133,31 @@ def test_published_crossover_agrees_with_parameters(arch):
             assert expected == pytest.approx(published, abs=0.01), (
                 "%s/%s crossover: parameters imply %.4fB, published %r"
                 % (arch, precision, expected, published))
+
+
+def test_per_card_delta_curves_predict_the_same_answers():
+    published = _published_curves()["per_card"]
+    reference = entrypoint.REFERENCE["per_card"]
+    assert set(published) == set(reference), (
+        "per-card architecture set differs: published=%s reference=%s"
+        % (sorted(published), sorted(reference)))
+    for arch, cards in published.items():
+        assert set(cards) == set(reference[arch]), (
+            "%s card set differs: published=%s reference=%s"
+            % (arch, sorted(cards), sorted(reference[arch])))
+        for card, precisions in cards.items():
+            assert set(precisions) == set(reference[arch][card]), (
+                "%s/%s precision set differs" % (arch, card))
+            for precision, curve in precisions.items():
+                ref = reference[arch][card][precision]
+                assert (ref.get("Nstar") is None) == (curve.get("Nstar") is None), (
+                    "%s/%s/%s degenerate shape differs" % (arch, card, precision))
+                lo = max(float(ref["n_min"]), float(curve["n_min"]))
+                hi = min(float(ref["n_max"]), float(curve["n_max"]))
+                assert lo <= hi, (
+                    "%s/%s/%s measured ranges do not overlap" % (arch, card, precision))
+                for N in _sample_sizes(lo, hi):
+                    ref_d, pub_d = _predict(ref, N), _predict(curve, N)
+                    assert abs(ref_d - pub_d) <= DRIFT_TOL_PP, (
+                        "%s/%s/%s at %.3fB: reference predicts %+.2f%%, "
+                        "published %+.2f%%" % (arch, card, precision, N, ref_d, pub_d))

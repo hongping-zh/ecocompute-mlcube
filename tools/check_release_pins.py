@@ -25,7 +25,7 @@ FILES = [
     ".zenodo.json",
     "TECHNICAL.md",
 ]
-PATTERN = re.compile(r"schema-1\.3-r(\d+)")
+PATTERN = re.compile(r"schema-1\.4-r(\d+)")
 
 
 def main():
@@ -37,7 +37,7 @@ def main():
             found[name] = matches
 
     if not found:
-        print("FAIL: no schema-1.3-rN pins found in %s" % ", ".join(FILES),
+        print("FAIL: no schema-1.4-rN pins found in %s" % ", ".join(FILES),
               file=sys.stderr)
         return 1
 
@@ -51,7 +51,7 @@ def main():
                   file=sys.stderr)
         return 1
 
-    print("release pins agree on schema-1.3-r%s: %d reference(s) across %d file(s)"
+    print("release pins agree on schema-1.4-r%s: %d reference(s) across %d file(s)"
           % (versions[0], sum(len(m) for m in found.values()), len(found)))
     return 0
 

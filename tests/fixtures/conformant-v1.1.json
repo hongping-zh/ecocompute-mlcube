@@ -1,5 +1,5 @@
 {
- "schema_version": "ecocompute-energy/1.3",
+ "schema_version": "ecocompute-energy/1.4",
  "benchmark": "ecocompute-energy-methodology",
  "follows_mlcommons_energy_reporting_conventions": true,
  "certified_benchmark_result": false,
@@ -98,46 +98,51 @@
   ],
   "sample_rate_hz": 10,
   "window": "generation",
-  "window_note": "reported energy = trapezoidal integral of a dedicated sampler running within [phases.measure_start_s, phases.measure_end_s] (generation only: model load, quantization and warm-up excluded; idle power not subtracted). The sidecar trace spans the whole run from before model load, so generation-only and whole-process windows can both be re-cut from it without re-running",
+  "window_note": "reported energy = trapezoidal integral of a dedicated sampler running within the generation window (model load, quantization and warm-up excluded; idle power not subtracted). That sampler's own samples are dumped to the stream=measure_window sidecar, which carries the sha256/bytes/sample_window/integral fields: the reported figure is re-derivable from that file bit-for-bit.",
   "files": [
    {
     "role": "primary",
     "precision": "NF4",
-    "file": "power_trace.csv",
-    "samples": 1773,
+    "file": "power_trace_measure.csv",
+    "stream": "measure_window",
+    "samples": 2,
     "dropped_samples": 0,
-    "phases": {
-     "trace_start_s": 0.0,
-     "load_start_s": 0.0,
-     "model_ready_s": 541.917,
-     "warmup_end_s": 561.559,
-     "measure_start_s": 561.559,
-     "measure_end_s": 655.958,
-     "quality_start_s": 655.958,
-     "quality_end_s": 656.891,
-     "trace_end_s": 656.897
+    "sha256": "6966f25abf3bb2cf61b973ff8ed03075ba53430dcef961292b84e592607ff2f9",
+    "bytes": 41,
+    "sample_window": {
+     "first_sample": 0,
+     "last_sample": 1
+    },
+    "integral": {
+     "rule": "trapezoid-csv-v1",
+     "value": 9076.849,
+     "unit": "joules",
+     "note": "fixture: trapezoid over the two in-window samples"
     }
    },
    {
     "role": "fp16_baseline",
     "precision": "FP16",
-    "file": "power_trace_fp16.csv",
-    "samples": 849,
+    "file": "power_trace_fp16_measure.csv",
+    "stream": "measure_window",
+    "samples": 2,
     "dropped_samples": 0,
-    "phases": {
-     "trace_start_s": 0.0,
-     "load_start_s": 0.0,
-     "model_ready_s": 4.033,
-     "warmup_end_s": 17.641,
-     "measure_start_s": 17.641,
-     "measure_end_s": 84.671,
-     "quality_start_s": 84.671,
-     "quality_end_s": 85.506,
-     "trace_end_s": 85.605
+    "sha256": "bb6482fb16487b15765b59674362ab0b18aa0a8a9a290d334713470f51328893",
+    "bytes": 41,
+    "sample_window": {
+     "first_sample": 0,
+     "last_sample": 1
+    },
+    "integral": {
+     "rule": "trapezoid-csv-v1",
+     "value": 8771.55,
+     "unit": "joules",
+     "note": "fixture: trapezoid over the two in-window samples"
     }
    }
   ],
-  "note": "Raw NVML GPU-package power samples of the whole run, written to sidecar CSV files (columns t_s, power_w; t_s is seconds on that file's own trace clock). The trace starts BEFORE the model is loaded, so the measurement window can be re-cut post hoc \u2014 unlike every bitsandbytes report published before schema 1.3, which kept only aggregates and could not be re-windowed. The reported total_energy_joules is unchanged by this option."
+  "note": "Raw NVML GPU-package power samples of the whole run, written to sidecar CSV files (columns t_s, power_w; t_s is seconds on that file's own trace clock). The trace starts BEFORE the model is loaded, so the measurement window can be re-cut post hoc \u2014 unlike every bitsandbytes report published before schema 1.3, which kept only aggregates and could not be re-windowed. The reported total_energy_joules is unchanged by this option.",
+  "l0_revision": "1.3-r7"
  },
  "thermal": {
   "mode": "cold",

@@ -46,8 +46,8 @@ Every report the CLI emits is machine-checked against Protocol v1.1 (`tools/vali
 
 ```bash
 # 1. Download the script from an immutable release
-curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.3-r11/quickstart.sh
-curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.3-r11/SHA256SUMS
+curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r12/quickstart.sh
+curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r12/SHA256SUMS
 
 # 2. Verify checksum
 sha256sum -c SHA256SUMS
@@ -63,7 +63,7 @@ bash quickstart.sh
 
 **Exit codes — a measurement is distinguishable from a fallback:** `0` measured (or `--dry_run`), `3` measured but an arm failed (e.g. the FP16 baseline did not fit — the report stands and discloses it as `results.fp16_baseline_error`), `4` no on-device measurement (the report is built from published reference values; pass `--dry_run` to request that deliberately), `5` the written report failed schema validation.
 
-**Time:** ~57 minutes first run (downloads), ~2 minutes repeat runs (all cached).
+**Time:** ~57 minutes first run (image and model downloads), several minutes on repeat runs with warm caches — two measured arms, each preceded by an enforced cooldown of up to 240 s (no downloads).
 
 **No GPU handy? Two commands work anywhere (CPU only, from a clone of this repo):**
 
@@ -82,7 +82,7 @@ python tools/demo.py
 
 ### Batch > 1 (Offline scenario)
 
-The default run is batch 1 (SingleStream). For Offline runs, pass `--batch_size 32` to the entrypoint, or set `ECOCOMPUTE_BATCH_SIZE=32` for `quickstart.sh` from this repository (the pinned r11 release asset predates that variable), or swap in the ready-made parameter set:
+The default run is batch 1 (SingleStream). For Offline runs, pass `--batch_size 32` to the entrypoint, or set `ECOCOMPUTE_BATCH_SIZE=32` for `quickstart.sh` (the r12 release asset supports it; the r11 asset predates that variable), or swap in the ready-made parameter set:
 
 ```bash
 # quickstart.sh from a checkout of this repository
@@ -174,7 +174,7 @@ Ask **Watt** — a WorkBuddy expert built on the same measured dataset this cont
 - **RTX 4090 (Ada) deep dive DOI**: `10.5281/zenodo.22037483` (three sessions; the 2026-08-19 one pairs energy with perplexity)
 - **RTX 5090 (Blackwell) deep dive DOI**: `10.5281/zenodo.22855133` (four precisions, cross-restart repeatability)
 - **Code**: https://github.com/hongping-zh/ecocompute-ai
-- **Schema lineage**: the energy-report schema was shaped through public engagement with the MLCommons community on standardizing inference energy metrics ([MLPerf Inference #2558](https://github.com/mlcommons/inference/issues/2558)) — the phase-recording (`measurement.window`) and thermal-state fields in schema 1.3 came out of that exchange. The 1.3-r7 L0 verifiability fields on power-trace sidecars (`sha256`/`bytes`/`sample_window`/`integral`) shipped with the r6 release; the 1.3-r7 tag adds Q4_0 precision and the §4.7.5 co-location gate. The dedicated sampler's own CSV re-derives the reported energy exactly, after the documented `%.3f` timestamp rounding (the whole-run stream reproduces its window only up to sampling-phase noise, ~2%) — see [TECHNICAL.md](TECHNICAL.md) and the runnable pair in `examples/accepted-trace/` vs `examples/rejected-tampered-trace/`
+- **Schema lineage**: the energy-report schema was shaped through public engagement with the MLCommons community on standardizing inference energy metrics ([MLPerf Inference #2558](https://github.com/mlcommons/inference/issues/2558)) — the phase-recording (`measurement.window`) and thermal-state fields in schema 1.3 came out of that exchange. The 1.3-r7 L0 verifiability fields on power-trace sidecars (`sha256`/`bytes`/`sample_window`/`integral`) shipped with the r6 release; the 1.3-r7 tag adds Q4_0 precision and the §4.7.5 co-location gate. The dedicated sampler's own CSV re-derives the reported energy exactly, after the documented `%.3f` timestamp rounding (the whole-run stream reproduces its window only up to sampling-phase noise, ~2%) — see [TECHNICAL.md](TECHNICAL.md) and the runnable pair in `examples/accepted-trace/` vs `examples/rejected-tampered-trace/`. The 1.4-r12 release makes the schema version bump formal (`ecocompute-energy/1.4`: `sample_rate_hz` is a fractional number; 1.3 reports stay valid) and tightens verification: a measured report with a `power_trace` block must carry a full-L0 `measure_window` sidecar per arm (relabelling `stream` to `whole_run` or dropping an L0 field is schema-valid at best), `dataset-eligible` recomputes each sidecar's sha256 and byte count on disk and requires those L0 targets, and the validator grades power/throughput consistency, thermal-peak sanity, `engine.model_format` against the precision label, and the `quality` block — see [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

@@ -1,7 +1,7 @@
 {
   "_source": "https://quantenergy.tech/curves.json",
-  "_captured_at": "2026-12-14",
-  "_note": "Trimmed copy of the published curves: the parameters entrypoint.REFERENCE mirrors, plus the FP16 anchors. A curve with S=0 publishes Nstar=null and degenerate=true (ampere NF4) instead of an inert Nstar — the drift test compares predicted dE% across n_min..n_max, not raw parameters. Refresh it together with any container reference change; .github/workflows/curves-drift.yml checks the live file weekly.",
+  "_captured_at": "2026-12-16",
+  "_note": "Trimmed copy of the published curves: the parameters entrypoint.REFERENCE mirrors (class-level delta and per-card delta for cards whose fit differs from the pooled class), plus the FP16 anchors. A curve with S=0 publishes Nstar=null and degenerate=true (ampere NF4) instead of an inert Nstar — the drift test compares predicted dE% across n_min..n_max, not raw parameters. Refresh it together with any container reference change; .github/workflows/curves-drift.yml checks the live file weekly.",
   "curves": {
     "ada": {
       "INT8": {
@@ -58,6 +58,41 @@
         "n_min": 1.1,
         "n_max": 7.0,
         "crossover_b": 2.126
+      }
+    }
+  },
+  "per_card": {
+    "ada": {
+      "RTX 4090": {
+        "INT8": {
+          "A": 291.8945,
+          "S": 274.5289,
+          "Nstar": 1.4423,
+          "degenerate": false,
+          "n_min": 0.5,
+          "n_max": 7.0,
+          "crossover_b": null
+        },
+        "NF4": {
+          "A": 46.3179,
+          "S": 110.635,
+          "Nstar": 3.7043,
+          "degenerate": false,
+          "n_min": 0.5,
+          "n_max": 7.0,
+          "crossover_b": 2.668
+        }
+      },
+      "RTX 4090D": {
+        "NF4": {
+          "A": 106.0936,
+          "S": 90.55,
+          "Nstar": 0.381,
+          "degenerate": false,
+          "n_min": 0.5,
+          "n_max": 3.0,
+          "crossover_b": null
+        }
       }
     }
   },

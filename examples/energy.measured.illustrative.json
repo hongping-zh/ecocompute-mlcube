@@ -1,5 +1,5 @@
 {
-  "schema_version": "ecocompute-energy/1.3",
+  "schema_version": "ecocompute-energy/1.4",
   "benchmark": "ecocompute-energy-methodology",
   "follows_mlcommons_energy_reporting_conventions": true,
   "certified_benchmark_result": false,
@@ -78,37 +78,41 @@
       {
         "role": "primary",
         "precision": "NF4",
-        "file": "power_trace.csv",
-        "samples": 402,
+        "file": "power_trace_measure.csv",
+        "stream": "measure_window",
+        "samples": 2,
         "dropped_samples": 0,
-        "phases": {
-          "trace_start_s": 0.0,
-          "load_start_s": 0.012,
-          "model_ready_s": 9.87,
-          "warmup_end_s": 12.44,
-          "measure_start_s": 12.51,
-          "measure_end_s": 51.9,
-          "quality_start_s": 51.95,
-          "quality_end_s": 58.3,
-          "trace_end_s": 58.31
+        "sha256": "0e4be9b4f7e391f425fe93910541835812ff8555382fb264b7d2a2c0c8594db8",
+        "bytes": 41,
+        "sample_window": {
+          "first_sample": 0,
+          "last_sample": 1
+        },
+        "integral": {
+          "rule": "trapezoid-csv-v1",
+          "value": 9638.4,
+          "unit": "joules",
+          "note": "ILLUSTRATIVE synthetic sidecar: trapezoid over the two in-window samples"
         }
       },
       {
         "role": "fp16_baseline",
         "precision": "FP16",
-        "file": "power_trace_fp16.csv",
-        "samples": 388,
+        "file": "power_trace_fp16_measure.csv",
+        "stream": "measure_window",
+        "samples": 2,
         "dropped_samples": 0,
-        "phases": {
-          "trace_start_s": 0.0,
-          "load_start_s": 0.011,
-          "model_ready_s": 21.3,
-          "warmup_end_s": 24.9,
-          "measure_start_s": 24.97,
-          "measure_end_s": 62.1,
-          "quality_start_s": 62.15,
-          "quality_end_s": 68.4,
-          "trace_end_s": 68.41
+        "sha256": "c7adab61ff07a1ec99b201f8fe4ed3bcdd4c566667499f5cc2255d7e08879c29",
+        "bytes": 41,
+        "sample_window": {
+          "first_sample": 0,
+          "last_sample": 1
+        },
+        "integral": {
+          "rule": "trapezoid-csv-v1",
+          "value": 8659.456,
+          "unit": "joules",
+          "note": "ILLUSTRATIVE synthetic sidecar: trapezoid over the two in-window samples"
         }
       }
     ],

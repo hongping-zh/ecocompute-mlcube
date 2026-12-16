@@ -26,6 +26,17 @@ python3 entrypoint.py energy_estimate --dry_run \
 > `results.note`; it is not a real measurement. On a real GPU host the
 > `total_energy_joules`, `avg_power_watts`, and `throughput_tokens_per_s` fields
 > are filled from direct NVML sampling.
+>
+> It is schema 1.4 (`ecocompute-energy/1.4`) and names two **synthetic**
+> full-L0 `measure_window` sidecars shipped next to it —
+> [`power_trace_measure.csv`](power_trace_measure.csv) and
+> [`power_trace_fp16_measure.csv`](power_trace_fp16_measure.csv) — so the
+> integral/headline arithmetic closes. Its only `v1.1-core` violation is the
+> honest §4.1.4 one (a synthetic `measurement_source` cannot stand in for
+> `direct-nvml`). Deleting a sidecar or one of its L0 fields does not make it
+> conformant: since r12 a measured report with a `power_trace` block must name
+> a complete full-L0 `measure_window` sidecar per arm, and `dataset-eligible`
+> additionally recomputes each file's sha256 and byte count on disk.
 
 ## L0 verifiability example pair (`accepted-trace/` vs `rejected-tampered-trace/`)
 

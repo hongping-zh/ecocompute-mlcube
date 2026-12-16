@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["schema_version", "benchmark", "scenario", "system_under_test", "workload", "measurement", "results"],
   "properties": {
-    "schema_version": {"type": "string", "enum": ["ecocompute-energy/1.0", "ecocompute-energy/1.2", "ecocompute-energy/1.3"]},
+    "schema_version": {"type": "string", "enum": ["ecocompute-energy/1.0", "ecocompute-energy/1.2", "ecocompute-energy/1.3", "ecocompute-energy/1.4"]},
     "benchmark": {"type": "string", "const": "ecocompute-energy-methodology"},
     "follows_mlcommons_energy_reporting_conventions": {"type": "boolean"},
     "certified_benchmark_result": {"type": "boolean", "const": false},
@@ -246,7 +246,7 @@
   },
   "allOf": [
     {
-      "if": {"properties": {"schema_version": {"const": "ecocompute-energy/1.3"}}},
+      "if": {"properties": {"schema_version": {"enum": ["ecocompute-energy/1.3", "ecocompute-energy/1.4"]}}},
       "then": {
         "required": ["software"],
         "properties": {

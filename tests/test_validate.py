@@ -33,16 +33,20 @@ def load(name):
 
 def test_real_retest_report_is_schema_valid_but_not_conformant():
     """The 2026-09-25 two-card re-test report: structure fine, but it records
-    no thermal block, no window statement and no decoding strategy. The
-    validator must say exactly this - not wave it through."""
+    no thermal block, no window statement, no decoding strategy, and (schema
+    1.4 / r12) no full-L0 measure_window sidecar for either arm. The validator
+    must say exactly this - not wave it through."""
     verdict, viol, _ = validate.validate_report(
         load("re-measured-4090-nf4.json"), SCHEMA, "v1.1-core")
     assert verdict == "schema-valid"
     joined = "\n".join(viol)
     for frag in ("thermal block missing", "window not stated",
-                 "decoding strategy not recorded"):
+                 "decoding strategy not recorded",
+                 "no verifiable L0 measure-window sidecar for role 'primary'",
+                 "no verifiable L0 measure-window sidecar for role "
+                 "'fp16_baseline'"):
         assert frag in joined, joined
-    assert len(viol) == 3, joined
+    assert len(viol) == 5, joined
 
 
 def test_conformant_fixture_passes_core():
@@ -344,7 +348,15 @@ def _l0_report(entry_extra, block_extra=None):
              "integral": {"rule": "trapezoid-csv-v1", "value": 9076.849,
                           "unit": "joules", "note": "n"}}
     entry.update(entry_extra)
-    r["power_trace"]["files"] = [entry]
+    # schema 1.4 (r12): a measured report with an NF4 primary and an FP16
+    # comparison needs a full-L0 measure_window target per arm.
+    fp16 = {"role": "fp16_baseline", "precision": "FP16",
+            "file": "power_trace_fp16.csv", "stream": "measure_window",
+            "samples": 3, "dropped_samples": 0, "sha256": "b" * 64,
+            "bytes": 12, "sample_window": {"first_sample": 0, "last_sample": 2},
+            "integral": {"rule": "trapezoid-csv-v1", "value": 8771.55,
+                         "unit": "joules", "note": "n"}}
+    r["power_trace"]["files"] = [entry, fp16]
     if block_extra:
         r["power_trace"].update(block_extra)
     return r
@@ -423,6 +435,10 @@ def _conformant_l0_report(tmp_path, rows=None, newline="\n"):
     e_mj = round(total * 1000.0 / 2560, 3)
     f_mj = round(e_mj * 0.9, 3)
     vs = round((e_mj / f_mj - 1.0) * 100.0, 1) if f_mj else 0.0
+    fp16_total = round(f_mj * 2560 / 1000.0, 6)
+    _, fp16_raw = _write_sidecar(
+        tmp_path, [(0.0, 0.0), (0.1, fp16_total * 20.0)], newline,
+        name="power_trace_fp16_measure.csv", wfmt="{:.6f}")
     r = _l0_report({
         "file": "power_trace_measure.csv",
         "samples": len(rows),
@@ -432,12 +448,26 @@ def _conformant_l0_report(tmp_path, rows=None, newline="\n"):
         "integral": {"rule": "trapezoid-csv-v1", "value": total,
                      "unit": "joules", "note": "n"},
     })
+    fp16 = r["power_trace"]["files"][1]
+    fp16.update({
+        "file": "power_trace_fp16_measure.csv",
+        "samples": 2,
+        "sha256": hashlib.sha256(fp16_raw).hexdigest(),
+        "bytes": len(fp16_raw),
+        "sample_window": {"first_sample": 0, "last_sample": 1},
+        "integral": {"rule": "trapezoid-csv-v1", "value": fp16_total,
+                     "unit": "joules", "note": "n"},
+    })
     # headline must agree with the integral for a measure_window entry, and
     # the headline chain must close on itself
     r["results"]["total_energy_joules"] = total
     r["results"]["energy_per_token_mj"] = e_mj
     r["results"]["fp16_energy_per_token_mj"] = f_mj
     r["results"]["vs_fp16_energy_pct"] = vs
+    # 4.7.9: power / throughput must reproduce the per-token headline
+    if e_mj > 0:
+        r["results"]["throughput_tokens_per_s"] = round(
+            r["results"]["avg_power_watts"] * 1000.0 / e_mj, 4)
     return r
 
 
@@ -594,6 +624,9 @@ def _two_arm_l0_report(tmp_path=None, write_files=True):
         "energy_per_token_mj": 3059.363,
         "fp16_energy_per_token_mj": 3385.093,
         "vs_fp16_energy_pct": -9.6,
+        # 4.7.9: the stored power and throughput must reproduce the headline
+        "avg_power_watts": 96.3,
+        "throughput_tokens_per_s": round(96.3 * 1000.0 / 3059.363, 4),
     })
     return r
 
@@ -1088,12 +1121,20 @@ def test_whole_run_integral_is_still_linked_to_the_headline(tmp_path):
     assert any("§4.7.7]" in v for v in viol), viol
 
 
-def test_whole_run_entry_with_a_consistent_integral_stays_conformant(tmp_path):
+def test_whole_run_relabel_is_not_a_verifiable_l0_target(tmp_path):
+    """Schema 1.4 (r12): relabelling the primary measure-window sidecar as
+    whole_run used to switch off both the integral/headline link and the
+    achieved-rate check while keeping the report conformant. A whole-run
+    entry is not an L0 target: the report must name a full-L0 measure_window
+    sidecar for every required arm, so this is schema-valid, not conformant."""
     r = _conformant_l0_report(tmp_path)
     r["power_trace"]["files"][0]["stream"] = "whole_run"
     verdict, viol, _ = validate.validate_report(
         r, SCHEMA, "v1.1-core", report_dir=tmp_path)
-    assert verdict == "protocol-conformant", viol
+    assert verdict == "schema-valid", viol
+    joined = "\n".join(viol)
+    assert "§4.7.2]" in joined and "no verifiable L0 measure-window" in joined
+    assert "'primary'" in joined, joined
 
 
 def test_whole_run_integral_without_a_window_is_rederived_over_the_file(tmp_path):
@@ -1125,8 +1166,10 @@ def test_dataset_eligible_requires_sidecars_next_to_the_report(tmp_path):
     assert any("not present next to the report"
                for v in validate.check_dataset_eligible(r, elsewhere))
 
-    # a digest-less (pre-L0) whole_run entry does not trip core 4.7.5 when the
-    # CSV is absent, so presence is decided by dataset-eligible itself
+    # schema 1.4 (r12): a digest-less (pre-L0) whole_run entry is not a
+    # verifiable dataset sidecar at all — core rejects the missing L0 target,
+    # and dataset-eligible reports both the absent file and the missing L0
+    # target.
     nod = json.loads(json.dumps(r))
     fe = nod["power_trace"]["files"][0]
     for key in ("sha256", "bytes", "sample_window", "integral"):
@@ -1134,16 +1177,21 @@ def test_dataset_eligible_requires_sidecars_next_to_the_report(tmp_path):
     fe["stream"] = "whole_run"
     verdict, viol, _ = validate.validate_report(
         nod, SCHEMA, "dataset-eligible", report_dir=elsewhere)
-    assert verdict == "protocol-conformant", viol
-    joined = "\n".join(viol)
-    assert "4.5/4.4.3]" in joined and "not present next to the report" in joined, joined
+    assert verdict == "schema-valid", viol
+    assert any("no verifiable L0 measure-window sidecar for role 'primary'"
+               in v for v in viol), viol
+    # dataset-eligible itself also rejects the digest-less whole_run entry
+    ds = "\n".join(v.text for v in validate.check_dataset_eligible(nod, elsewhere))
+    assert "not present next to the report" in ds, ds
+    assert "no verifiable L0 measure-window sidecar for role 'primary'" in ds, ds
 
     # a dict-only caller cannot verify presence, and gets unverified rather
     # than a pass
     verdict, viol, _ = validate.validate_report(nod, SCHEMA, "dataset-eligible")
-    assert verdict == "protocol-conformant", viol
-    assert any("cannot be verified without the report directory" in v
-               for v in viol), viol
+    assert verdict == "schema-valid", viol
+    ds_nodir = "\n".join(v.text for v in validate.check_dataset_eligible(nod))
+    assert "cannot be verified without the report directory" in ds_nodir
+    assert "no verifiable L0 measure-window sidecar" in ds_nodir
 
 
 def test_dataset_eligible_rejects_an_escaping_sidecar_reference(tmp_path):
@@ -1171,7 +1219,10 @@ def test_dataset_eligible_cli_requires_the_sidecars_next_to_the_report(tmp_path)
          "--profile", "dataset-eligible", str(copied)],
         capture_output=True, text=True)
     assert bad.returncode == 1, bad.stdout + bad.stderr
-    assert "not present next to the report" in (bad.stdout + bad.stderr)
+    # core 4.7.5 flags the missing files first; dataset eligibility would
+    # also reject them as not present next to the report
+    out = bad.stdout + bad.stderr
+    assert "§4.7.5]" in out and "not found" in out, out
 
 
 # --- the validator must work with no jsonschema installed -------------------
@@ -1227,3 +1278,329 @@ def test_standalone_validator_cli_runs_without_site_packages(tmp_path):
         capture_output=True, text=True, env=env)
     assert r.returncode == 2, r.stdout + r.stderr
     assert "pattern" in (r.stdout + r.stderr)
+
+
+# --- schema 1.4 (r12): full-L0 targets, dataset verifiability, weak checks ---
+
+def _codes(viol):
+    return "\n".join(viol)
+
+
+def test_measured_report_without_power_trace_block_stays_conformant():
+    r = load("conformant-v1.1.json")
+    del r["power_trace"]
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+
+
+def test_fp16_single_arm_needs_only_the_primary_l0_target():
+    r = _l0_report({})
+    r["workload"]["precision"] = "FP16"
+    r["power_trace"]["files"] = [r["power_trace"]["files"][0]]
+    r["power_trace"]["files"][0]["precision"] = "FP16"
+    for key in ("fp16_energy_per_token_mj", "vs_fp16_energy_pct"):
+        r["results"].pop(key, None)
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+
+
+def test_measured_l0_target_rejects_missing_stream_or_wrong_stream():
+    # stream renamed: the headline link + rate check no longer identify the
+    # primary file, so there is no verifiable L0 target for the primary arm
+    r = _l0_report({})
+    r["power_trace"]["files"][0]["stream"] = "whole_run"
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("no verifiable L0 measure-window sidecar for role 'primary'"
+               in v for v in viol), viol
+
+    # stream field deleted outright: same outcome
+    r = _l0_report({})
+    del r["power_trace"]["files"][0]["stream"]
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("no verifiable L0 measure-window sidecar for role 'primary'"
+               in v for v in viol), viol
+
+
+def test_measured_l0_target_requires_the_fp16_baseline_entry():
+    r = _l0_report({})
+    r["power_trace"]["files"] = [r["power_trace"]["files"][0]]
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("no verifiable L0 measure-window sidecar for role "
+               "'fp16_baseline'" in v for v in viol), viol
+
+
+def test_partial_l0_claim_must_carry_every_l0_field():
+    r = _l0_report({})
+    fe = r["power_trace"]["files"][0]
+    del fe["sha256"]
+    del fe["bytes"]
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    joined = _codes(viol)
+    assert "4.7.2]" in joined and "must carry sha256" in joined, joined
+    assert "must carry bytes" in joined, joined
+    assert "no verifiable L0 measure-window sidecar for role 'primary'" in joined
+
+
+def test_dataset_eligible_requires_complete_l0_entries_not_just_files(tmp_path):
+    r = _conformant_l0_report(tmp_path)
+    fe = r["power_trace"]["files"][0]
+    fe["stream"] = "whole_run"
+    fe.pop("sample_window")
+    fe.pop("integral")
+    viol = validate.check_dataset_eligible(r, tmp_path)
+    assert any("no verifiable L0 measure-window sidecar for role 'primary'"
+               in v.text for v in viol), [v.text for v in viol]
+
+
+def test_dataset_eligible_recomputes_sidecar_digest_on_disk(tmp_path):
+    r = _conformant_l0_report(tmp_path)
+    p = tmp_path / "power_trace_measure.csv"
+    raw = p.read_bytes().replace(b"2.0", b"2.1")
+    p.write_bytes(raw)
+    viol = validate.check_dataset_eligible(r, tmp_path)
+    assert any("recomputed sha256" in v.text and "does not match the "
+               "declared digest" in v.text for v in viol), [v.text for v in viol]
+
+
+def test_dataset_eligible_checks_declared_sidecar_byte_count(tmp_path):
+    r = _conformant_l0_report(tmp_path)
+    # digest still matches the file; only the declared byte count lies
+    r["power_trace"]["files"][0]["bytes"] += 1
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "dataset-eligible", report_dir=tmp_path)
+    assert verdict != "dataset-eligible", viol
+    joined = _codes(viol)
+    assert "4.5/4.4.3]" in joined and "bytes on disk" in joined, joined
+    assert "declares" in joined, joined
+
+
+def test_issue_52_consistent_arms_pass_power_throughput_check():
+    r = _two_arm_l0_report(write_files=False)
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+
+
+def test_power_over_throughput_must_reproduce_the_per_token_headline():
+    r = _two_arm_l0_report(write_files=False)
+    r["results"]["avg_power_watts"] = 120.0
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    joined = _codes(viol)
+    assert "4.7.9]" in joined and "primary:" in joined, joined
+    assert "does not follow from avg_power_watts 120.0" in joined, joined
+
+    r = _two_arm_l0_report(write_files=False)
+    r["results"]["fp16_avg_power_watts"] = 96.3
+    r["results"]["fp16_throughput_tokens_per_s"] = 20.0
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    joined = _codes(viol)
+    assert "4.7.9]" in joined and "FP16 baseline:" in joined, joined
+    assert "fp16_throughput_tokens_per_s 20.0" in joined, joined
+
+
+def test_power_throughput_check_skips_absent_or_non_positive_fields():
+    r = _two_arm_l0_report(write_files=False)
+    for key in ("avg_power_watts", "throughput_tokens_per_s",
+                "fp16_avg_power_watts", "fp16_throughput_tokens_per_s"):
+        r["results"].pop(key, None)
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+
+
+def test_power_throughput_check_is_not_switched_off_by_the_basis_label():
+    r = _two_arm_l0_report(write_files=False)
+    r["results"]["avg_power_watts"] = 300.0
+    r["results"]["basis"] = "interpolated"
+    r["measurement_source"] = "ecocompute-dataset (no local GPU)"
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("4.7.9]" in v and "primary:" in v for v in viol), viol
+
+
+def test_thermal_peak_must_be_at_least_every_recorded_reading():
+    r = load("conformant-v1.1.json")
+    r["thermal"]["temperature_peak_c"] = 25.0  # below start 28 and end 61
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    joined = _codes(viol)
+    assert "6.5]" in joined and "below thermal.temperature_start_c 28.0" in joined, joined
+    assert "below thermal.temperature_end_c 61.0" in joined, joined
+
+    r = load("conformant-v1.1.json")
+    r["thermal"]["temperature_peak_c"] = 50.0  # between start and end
+    _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("6.5]" in v and "temperature_end_c" in v for v in viol), viol
+    assert not any("6.5]" in v and "temperature_start_c" in v for v in viol), viol
+
+    r = load("conformant-v1.1.json")
+    r["thermal"]["temperature_steady_c"] = 70.0
+    r["thermal"]["steady_state_reached"] = True
+    _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("6.5]" in v and "temperature_steady_c 70.0" in v for v in viol), viol
+
+
+def test_thermal_peak_is_graded_whatever_the_basis_label():
+    r = load("conformant-v1.1.json")
+    r["thermal"]["basis"] = "unavailable"
+    r["thermal"]["temperature_peak_c"] = 10.0
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("6.5]" in v and "temperature_peak_c 10.0" in v for v in viol), viol
+
+
+def test_engine_model_format_cannot_contradict_the_precision_label():
+    def fmt_report(precision, engine, fmt):
+        r = load("conformant-v1.1.json")
+        r["workload"]["precision"] = precision
+        r["engine"] = {"name": engine, "version": "x"}
+        if fmt is not None:
+            r["engine"]["model_format"] = fmt
+        return r
+
+    cases = [
+        ("NF4", "transformers", "gguf-q4_k_m"),
+        ("NF4", "transformers", "gptq-4bit"),
+        ("NF4", "transformers", "awq"),
+        ("NF4", "transformers", "fp8"),
+        ("NF4", "transformers", "int8"),
+        ("NF4", "transformers", "llm_int8"),
+        ("INT8", "transformers", "nf4"),
+        ("INT8", "transformers", "int4"),
+        ("INT8", "transformers", "gguf_q4_0"),
+        ("Q4_0", "llama.cpp", "gguf-q4_k_m"),
+    ]
+    for precision, engine, fmt in cases:
+        r = fmt_report(precision, engine, fmt)
+        _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+        joined = _codes(viol)
+        assert "3.2]" in joined and "engine.model_format" in joined, (precision, fmt, joined)
+        assert "contradicts the workload precision label" in joined, (precision, fmt, joined)
+
+    ok_cases = [
+        ("NF4", "transformers", "bitsandbytes-nf4"),
+        ("INT8", "transformers", "bitsandbytes-int8"),
+        ("INT8", "transformers", "int8"),
+        ("Q4_0", "llama.cpp", "gguf-q4_0"),
+        ("NF4", "transformers", None),
+    ]
+    for precision, engine, fmt in ok_cases:
+        r = fmt_report(precision, engine, fmt)
+        _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+        assert not any("3.2]" in v and "model_format" in v for v in viol), (
+            precision, fmt, [v for v in viol if "3.2]" in v])
+
+    r = fmt_report("FP16", "llama.cpp", "gguf-f16")
+    _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert not any("3.2]" in v and "model_format" in v for v in viol), viol
+
+
+def test_quality_block_arithmetic_and_provenance_are_graded():
+    r = load("conformant-v1.1.json")
+    r["quality"]["value"] = 6.5  # exp(mean_nll) is ~5.8004
+    _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("5.5]" in v and "does not follow from mean_nll" in v for v in viol), viol
+
+    r = load("conformant-v1.1.json")
+    r["quality"]["delta_vs_fp16_pct"] = 10.0
+    _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("5.5]" in v and "delta_vs_fp16_pct is 10.0" in v for v in viol), viol
+
+    r = load("conformant-v1.1.json")
+    r["quality"]["value"] = 0
+    _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("5.5]" in v and "quality.value is 0" in v for v in viol), viol
+
+    r = load("conformant-v1.1.json")
+    r["quality"]["mean_nll"] = -0.5
+    _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("5.5]" in v and "mean_nll is -0.5" in v for v in viol), viol
+
+    for field in ("tokens_evaluated", "windows", "seq_len"):
+        r = load("conformant-v1.1.json")
+        r["quality"][field] = 0
+        _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+        assert any("5.5]" in v and f"quality.{field} is 0" in v for v in viol), (field, viol)
+
+    r = load("conformant-v1.1.json")
+    del r["quality"]["corpus"]
+    _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("5.5]" in v and "quality.corpus missing" in v for v in viol), viol
+
+    for mut, frag in (
+        (lambda q: q["corpus"].__setitem__("name", " "), "quality.corpus.name missing"),
+        (lambda q: q["corpus"].__setitem__("bytes", 0), "quality.corpus.bytes is 0"),
+        (lambda q: q["corpus"].__setitem__("sha256", "AB" * 32),
+         "quality.corpus.sha256 must be a 64-char"),
+    ):
+        r = load("conformant-v1.1.json")
+        mut(r["quality"])
+        _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+        assert any("5.5]" in v and frag in v for v in viol), (frag, viol)
+
+    r = load("conformant-v1.1.json")
+    del r["quality"]["delta_vs_fp16_pct"]
+    _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("5.5]" in v and "must be recorded together" in v for v in viol), viol
+
+    r = load("conformant-v1.1.json")
+    del r["quality"]["fp16_value"]
+    _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("5.5]" in v and "must be recorded together" in v for v in viol), viol
+
+
+def test_quality_without_fp16_pair_requires_a_delta_note_unless_fp16():
+    r = load("conformant-v1.1.json")
+    del r["quality"]["fp16_value"]
+    del r["quality"]["delta_vs_fp16_pct"]
+    _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("5.5]" in v and "no delta_note" in v for v in viol), viol
+
+    r["quality"]["delta_note"] = "FP16 baseline probe not run"
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+
+    r = load("conformant-v1.1.json")
+    r["workload"]["precision"] = "FP16"
+    r["power_trace"]["files"] = [r["power_trace"]["files"][0]]
+    r["power_trace"]["files"][0]["precision"] = "FP16"
+    for key in ("fp16_energy_per_token_mj", "vs_fp16_energy_pct"):
+        r["results"].pop(key, None)
+    del r["quality"]["fp16_value"]
+    del r["quality"]["delta_vs_fp16_pct"]
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert not any("5.5]" in v for v in viol), viol
+
+
+def test_quality_unavailable_must_record_error_and_carry_no_numbers():
+    r = load("conformant-v1.1.json")
+    r["quality"] = {"metric": "perplexity", "basis": "unavailable",
+                    "error": "OutOfMemoryError: CUDA out of memory"}
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+
+    r = load("conformant-v1.1.json")
+    r["quality"] = {"metric": "perplexity", "basis": "unavailable"}
+    _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("5.5]" in v and "without recording error" in v for v in viol), viol
+
+    r = load("conformant-v1.1.json")
+    r["quality"] = {"metric": "perplexity", "basis": "unavailable",
+                    "error": "OutOfMemoryError", "value": 5.8004}
+    _, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("5.5]" in v and "carries measured field(s): value" in v
+               for v in viol), viol
+
+
+def test_schema_1_4_reports_are_valid_and_1_3_stays_valid():
+    r = load("conformant-v1.1.json")
+    assert r["schema_version"] == "ecocompute-energy/1.4"
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+    r13 = load("conformant-v1.1.json")
+    r13["schema_version"] = "ecocompute-energy/1.3"
+    verdict, viol, _ = validate.validate_report(r13, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol

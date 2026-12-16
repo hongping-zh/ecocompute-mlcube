@@ -38,10 +38,15 @@ import threading
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = "ecocompute-energy/1.3"
+SCHEMA_VERSION = "ecocompute-energy/1.4"
 # 1.1 added the optional `quality` block; 1.2 (protocol 1.1) added `thermal`;
 # 1.3 adds the optional `power_trace` block: raw NVML sidecar samples covering
 # the whole run, so the measurement window can be re-cut post hoc.
+# 1.4 (r12, 2026-12-16) is the version gate for the tightened semantics: the
+# schema types `sample_rate_hz` as a fractional number (achieved rate) and
+# the validator grades full-L0 per-arm targets, dataset sidecar digests,
+# power/throughput consistency, thermal-peak sanity, engine.model_format and
+# the quality block; 1.3 reports remain valid.
 # 1.3-r7 (L0 verifiability, 2026-11): each sidecar file gains sha256 + bytes;
 # the dedicated generation-window sampler dumps its own stream=measure_window
 # CSV whose integral re-derives total_energy_joules bit-for-bit (timestamps
@@ -90,6 +95,22 @@ REFERENCE = {
                       "INT8": {"A": 180.8252, "S": 127.9389, "Nstar": 10.082, "n_min": 7.0, "n_max": 14.0}},
     },
     "gpu_label": {"ada": "RTX 4090/4090D", "blackwell": "RTX 5090", "turing": "T4", "ampere": "A800"},
+    # Per-card delta fits (same functional form as "delta"), trimmed from the
+    # published curves.json per_card block. Only cards whose fit differs from
+    # the pooled class average appear here: Ada pools RTX 4090 and RTX 4090D,
+    # and they disagree by ~20 points at the same size. FP16 absolute energy
+    # has no per-card fit in the published data and stays class-level.
+    "per_card": {
+        "ada": {
+            "RTX 4090": {
+                "NF4":  {"A": 46.3179, "S": 110.635, "Nstar": 3.7043, "n_min": 0.5, "n_max": 7.0},
+                "INT8": {"A": 291.8945, "S": 274.5289, "Nstar": 1.4423, "n_min": 0.5, "n_max": 7.0},
+            },
+            "RTX 4090D": {
+                "NF4": {"A": 106.0936, "S": 90.55, "Nstar": 0.381, "n_min": 0.5, "n_max": 3.0},
+            },
+        },
+    },
 }
 
 ARCH_ALIASES = {
@@ -291,8 +312,39 @@ def _interp_loglog(anchors, N):
     return math.exp(math.log(p0[1]) + slope * (math.log(N) - math.log(p0[0]))), False
 
 
-def reference_estimate(params_b, arch, precision):
-    """No-GPU fallback: derive energy_per_token + vs_fp16 from the measured dataset."""
+def _norm_card_name(name):
+    """Normalise a GPU product name / canonical card key for matching."""
+    s = re.sub(r"\b(nvidia|geforce|tesla)\b", " ", str(name or "").lower())
+    return re.sub(r"[^a-z0-9]+", "", s)
+
+
+def match_card(arch, gpu_name):
+    """Canonical per-card key for an NVML product name, or None.
+
+    Only cards with a per-card fit in REFERENCE["per_card"][arch] can match.
+    Longer canonical keys are tried first so "RTX 4090D" (NVML: "NVIDIA
+    GeForce RTX 4090 D") is never swallowed by "RTX 4090"."""
+    cards = (REFERENCE.get("per_card") or {}).get(arch) or {}
+    target = _norm_card_name(gpu_name)
+    if not cards or not target:
+        return None
+    for card in sorted(cards, key=lambda c: len(_norm_card_name(c)),
+                       reverse=True):
+        key = _norm_card_name(card)
+        if key and key in target:
+            return card
+    return None
+
+
+def reference_estimate(params_b, arch, precision, card=None):
+    """No-GPU fallback: derive energy_per_token + vs_fp16 from the measured dataset.
+
+    card selects a per-card delta fit from REFERENCE["per_card"] (e.g.
+    "RTX 4090" or "RTX 4090D" in the ada class) instead of the pooled class
+    curve; its measured range grades interpolation vs extrapolation. FP16
+    absolute energy has no per-card fit and stays class-level. An unknown
+    card (or one without a fit for this precision) falls back to the class
+    curve, so callers without a card see unchanged results."""
     fe = REFERENCE["fp16_energy"].get(arch)
     if not fe:
         return None
@@ -301,7 +353,14 @@ def reference_estimate(params_b, arch, precision):
     if precision == "FP16":
         delta = 0.0
     else:
-        dc = REFERENCE["delta"].get(arch, {}).get(precision)
+        dc = None
+        if card:
+            cards = (REFERENCE.get("per_card") or {}).get(arch) or {}
+            card_key = card if card in cards else match_card(arch, card)
+            if card_key:
+                dc = cards[card_key].get(precision)
+        if dc is None:
+            dc = REFERENCE["delta"].get(arch, {}).get(precision)
         if not dc:
             return None
         if dc.get("Nstar") is None:  # degenerate fit (S=0): constant dE in N
@@ -1899,8 +1958,14 @@ def run(args):
                   "falling back to published-dataset reference", file=sys.stderr)
 
     if measured is None:
+        card = None
+        if not amd_gpu:
+            try:
+                card = match_card(arch, probe_gpu_name())
+            except Exception:
+                card = None
         ref = reference_estimate(float(p["params_b"] or _guess_params(p["model_name"])),
-                                 arch, p["precision"])
+                                 arch, p["precision"], card=card)
         if ref is None:
             print(f"[ecocompute-mlcube] no reference for arch={arch} precision={p['precision']}",
                   file=sys.stderr)

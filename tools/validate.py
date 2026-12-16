@@ -3,8 +3,20 @@
 
 The JSON schema (schema/energy.schema.json) checks STRUCTURE. It cannot check
 cross-field semantics ("an NF4 report must carry a same-session FP16 baseline",
-"basis: measured requires direct-NVML sampling", "the thermal block must be
-present and honest"). Those are Protocol v1.1 MUSTs, and this tool checks them.
+"basis: measured requires direct-NVML sampling and vice versa", "the thermal
+block must be present and honest"). Those are Protocol v1.1 MUSTs, and this
+tool checks them.
+
+Schema 1.4 (r12) keeps conformance reserved for measured reports and makes the
+evidence behind a measured headline non-optional: a measured report that
+carries a power_trace block must ship a verifiable full-L0 measure-window
+sidecar per arm (stream=measure_window with sha256, bytes, sample_window and
+integral) — relabelling the stream or dropping an L0 field cannot switch the
+4.7.7/4.1.2 checks off. dataset-eligible additionally verifies each sidecar's
+digest and byte count on disk and requires the same per-arm L0 targets. The
+semantic checks also grade power/throughput consistency (4.7.9), thermal peak
+sanity (4.6.5), engine.model_format against workload.precision (4.3.2) and the
+quality block's arithmetic (4.5.5).
 
 Three verdicts, deliberately distinct:
 
@@ -30,6 +42,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -67,6 +80,56 @@ def _path_escapes_report_dir(fp: str) -> bool:
             or PureWindowsPath(fp).drive != ""
             or ".." in PurePosixPath(fp).parts
             or ".." in PureWindowsPath(fp).parts)
+
+
+def _is_num(x) -> bool:
+    """Finite JSON number (bool is not a number)."""
+    return (isinstance(x, (int, float)) and not isinstance(x, bool)
+            and math.isfinite(x))
+
+
+def _is_pos(x) -> bool:
+    return _is_num(x) and x > 0
+
+
+_L0_KEYS = ("sha256", "bytes", "sample_window", "integral")
+
+
+def _l0_complete(fe) -> bool:
+    """True when a power_trace file entry is a full, verifiable L0 target:
+    the measure-window stream (not a whole-run relabel) carrying all four L0
+    fields."""
+    return (isinstance(fe, dict) and fe.get("stream") == "measure_window"
+            and all(k in fe for k in _L0_KEYS))
+
+
+def _required_l0_roles(r, files) -> list:
+    """The roles a measured report carrying a power_trace block must back
+    with a full-L0 measure-window sidecar: always the primary arm, plus the
+    FP16 baseline whenever the report claims one (precision is not FP16 and
+    an FP16 headline field or an fp16_baseline entry is present)."""
+    res = r.get("results", {}) or {}
+    w = r.get("workload", {}) or {}
+    roles = ["primary"]
+    precision = w.get("precision")
+    claims_fp16 = (
+        res.get("fp16_energy_per_token_mj") is not None
+        or res.get("vs_fp16_energy_pct") is not None
+        or any(isinstance(fe, dict) and fe.get("role") == "fp16_baseline"
+               for fe in files or []))
+    if precision != "FP16" and claims_fp16:
+        roles.append("fp16_baseline")
+    return roles
+
+
+def _foreign_model_format(fmt_norm: str):
+    """A format marker that names a non-bitsandbytes artifact family (GGUF,
+    GPTQ, AWQ, FP8, ...): incompatible with an NF4/INT8 reference-stack
+    label."""
+    return re.search(
+        r"(?:^|_)(?:gguf|ggml|gptq|awq|exl2|exl3|hqq|aqlm|eetq|fp8|mxfp4|"
+        r"nvfp4|marlin|smoothquant|squeezellm|w8a8|w8a16|w4a16|w4a8|w2a16|"
+        r"q[2-8](?:_|$)|iq[1-4](?:_|$))", fmt_norm)
 
 
 _JSON_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool,
@@ -196,6 +259,14 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
     Provenance is two-way (measured <-> direct-nvml), and arithmetic checks
     on fields the report carries are never gated on that label.
 
+    Schema 1.4 (r12): a measured report with a power_trace block must carry a
+    full-L0 measure_window sidecar per arm (primary, plus fp16_baseline when
+    an FP16 baseline is claimed); relabelling stream=whole_run or dropping an
+    L0 field is a violation, not an exemption. Also graded: 4.7.9
+    power/throughput -> per-token consistency, 4.6.5 thermal peak >= every
+    other recorded temperature, 4.3.2 engine.model_format vs precision, and
+    4.5.5 quality-block arithmetic/provenance.
+
     report_dir: directory holding the report's sidecar CSVs. When given, the
     L0 recompute clauses (4.7.5-4.7.8) re-derive the declared digests and
     integrals from the files on disk; when None (dict-only callers such as
@@ -289,6 +360,32 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                 "the vs-FP16 figure must follow from the two stored "
                 "per-token headlines; a claim that contradicts them is not "
                 "a baseline comparison"))
+
+    # --- 4.7.9 power/throughput self-consistency ---
+    # energy_per_token_mj = avg_power_watts / throughput_tokens_per_s * 1000.
+    # The three numbers are one measurement reported three ways; a set that
+    # contradicts itself is not a coherent record. Graded on whichever arm
+    # fields are present (whole-run/legacy reports may omit the split). The
+    # tolerance covers the stored precision of each factor (0.5% on the
+    # ratio, 0.1 W / 0.1 tok/s floor on the divisors, 0.05 mJ absolute).
+    for label, p_key, t_key, e_val in (
+            ("primary", "avg_power_watts", "throughput_tokens_per_s", e_mj),
+            ("FP16 baseline", "fp16_avg_power_watts",
+             "fp16_throughput_tokens_per_s", f_mj)):
+        p_w = res.get(p_key)
+        tps = res.get(t_key)
+        if _is_pos(p_w) and _is_pos(tps) and _is_pos(e_val):
+            implied_mj = p_w / tps * 1000.0
+            tol_mj = (implied_mj * (0.005 + 0.05 / p_w + 0.05 / tps)
+                      + 0.05)
+            if abs(e_val - implied_mj) > tol_mj:
+                v.append(Violation(
+                    "7.9", f"{label}: energy_per_token_mj {e_val!r} does not "
+                    f"follow from {p_key} {p_w!r} / {t_key} {tps!r} = "
+                    f"{implied_mj:.3f} mJ/token",
+                    "energy per token is power divided by throughput: the "
+                    "three fields describe one measurement and must agree "
+                    "within their stored rounding"))
 
     # --- 4.7.7 headline chain: total = per-token x tokens ---
     # The L0 sidecar links to total_energy_joules, and total is linked to
@@ -421,6 +518,41 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
             f"{precision!r}: NF4/INT8 are bitsandbytes reference-stack labels",
             "record the honest artifact in engine.model_format; relabelling a "
             "foreign format (e.g. GGUF Q4_K_M as NF4) must not pass validation"))
+    # engine.model_format is the honest artifact record: when present it must
+    # not contradict workload.precision either (schema 1.4 / r12). A GGUF /
+    # GPTQ / AWQ / FP8 artifact is never NF4 or INT8 bitsandbytes, and NF4 is
+    # not INT8. A transformers name alone is not a pass when the artifact
+    # field itself names a foreign family.
+    fmt = str(eng.get("model_format") or "").strip()
+    if fmt:
+        fmt_norm = re.sub(r"[^a-z0-9]+", "_", fmt.lower()).strip("_")
+        foreign = _foreign_model_format(fmt_norm)
+        if precision in ("NF4", "INT8"):
+            cross_tokens = (
+                ("int8", "8bit", "8_bit", "int_8", "llm_int8", "w8a8",
+                 "w8a16", "fp16", "fp32", "bf16", "float16", "float32",
+                 "bfloat16")
+                if precision == "NF4" else
+                ("nf4", "int4", "4bit", "4_bit", "w4a16", "w4a8", "fp16",
+                 "fp32", "bf16", "float16", "float32", "bfloat16"))
+            cross = any(
+                re.search(r"(?:^|_)" + tok + r"(?:_|$)", fmt_norm)
+                for tok in cross_tokens)
+            if foreign or cross:
+                v.append(Violation(
+                    "3.2", f"engine.model_format is {fmt!r} but precision is "
+                    f"{precision!r}: the recorded artifact format contradicts "
+                    "the workload precision label",
+                    "record the honest artifact in engine.model_format; "
+                    "relabelling a foreign format (e.g. GGUF Q4_K_M as NF4) "
+                    "or swapping NF4 vs INT8 must not pass validation"))
+        elif precision == "Q4_0" and not re.search(
+                r"(?:^|_)q4_0(?:_|$)", fmt_norm):
+            v.append(Violation(
+                "3.2", f"engine.model_format is {fmt!r} but precision is "
+                "Q4_0: the recorded artifact format contradicts the workload "
+                "precision label",
+                "record the honest artifact in engine.model_format"))
 
     # --- 4.4 Measurement window ---
     win = m.get("window")
@@ -471,6 +603,133 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                     "container identity is recorded at image build time; the "
                     "validator checks the shape, not the truth of the value"))
 
+    # --- 4.5.5 quality block: perplexity is arithmetic, not a label ---
+    # Schema 1.4 (r12) grades the quality block whenever present. A measured
+    # perplexity is exp(mean_nll), its FP16 delta follows from the two
+    # values, its token/window/sequence counts are positive integers, and its
+    # corpus is identified by name, byte size and sha256. An unavailable
+    # probe records error and carries no measured numbers.
+    q = r.get("quality")
+    if isinstance(q, dict):
+        qb = q.get("basis")
+        if qb == "measured":
+            q_val = q.get("value")
+            q_nll = q.get("mean_nll")
+            if not _is_pos(q_val):
+                v.append(Violation(
+                    "5.5", f"quality.value is {q_val!r} on a measured quality "
+                    "block",
+                    "a measured perplexity MUST be a positive number"))
+            if not (_is_num(q_nll) and q_nll >= 0):
+                v.append(Violation(
+                    "5.5", f"quality.mean_nll is {q_nll!r} on a measured "
+                    "quality block",
+                    "a measured quality block MUST record mean cross-entropy "
+                    "per token as a non-negative number"))
+            if _is_pos(q_val) and _is_num(q_nll) and q_nll >= 0:
+                implied_ppl = math.exp(q_nll)
+                if abs(q_val - implied_ppl) > 0.01 + 1e-4 * implied_ppl:
+                    v.append(Violation(
+                        "5.5", f"quality.value {q_val!r} does not follow from "
+                        f"mean_nll {q_nll!r} (exp(mean_nll) = "
+                        f"{implied_ppl:.6f})",
+                        "perplexity is exp(mean_nll): the two stored quality "
+                        "numbers must describe the same evaluated tokens"))
+            for f in ("tokens_evaluated", "windows", "seq_len"):
+                qn = q.get(f)
+                if not (_is_num(qn) and float(qn).is_integer() and qn > 0):
+                    v.append(Violation(
+                        "5.5", f"quality.{f} is {qn!r}; a measured quality "
+                        "block MUST record it as a positive integer",
+                        "the evaluation size and window geometry are part of "
+                        "what the perplexity means, not optional footnote "
+                        "data"))
+            corpus = q.get("corpus")
+            if not isinstance(corpus, dict):
+                v.append(Violation(
+                    "5.5", "quality.corpus missing on a measured quality "
+                    "block",
+                    "record the evaluated text's name, byte size and sha256 "
+                    "so two quality figures are only compared on the same "
+                    "corpus"))
+            else:
+                cname = corpus.get("name")
+                if not isinstance(cname, str) or not cname.strip():
+                    v.append(Violation(
+                        "5.5", "quality.corpus.name missing",
+                        "record the evaluated text's name"))
+                cbytes = corpus.get("bytes")
+                if not (_is_num(cbytes) and float(cbytes).is_integer()
+                        and cbytes > 0):
+                    v.append(Violation(
+                        "5.5", f"quality.corpus.bytes is {cbytes!r}; a "
+                        "measured quality block MUST record the corpus byte "
+                        "size as a positive integer",
+                        "the corpus identity travels with the quality figure"))
+                csha = corpus.get("sha256")
+                if not (isinstance(csha, str)
+                        and re.fullmatch(r"[0-9a-f]{64}", csha)):
+                    v.append(Violation(
+                        "5.5", "quality.corpus.sha256 must be a 64-char "
+                        "lowercase hex digest",
+                        "the corpus identity travels with the quality figure"))
+            q_fp16 = q.get("fp16_value")
+            q_delta = q.get("delta_vs_fp16_pct")
+            if (q_fp16 is None) != (q_delta is None):
+                v.append(Violation(
+                    "5.5", "quality.fp16_value and quality.delta_vs_fp16_pct "
+                    "must be recorded together",
+                    "a delta without the baseline value (or a baseline "
+                    "without its delta) is an unverifiable quality claim"))
+            elif q_fp16 is not None:
+                if not _is_pos(q_fp16):
+                    v.append(Violation(
+                        "5.5", f"quality.fp16_value is {q_fp16!r}; the "
+                        "same-session FP16 baseline perplexity MUST be a "
+                        "positive number",
+                        "record the measured FP16 perplexity on the same "
+                        "corpus"))
+                if not _is_num(q_delta):
+                    v.append(Violation(
+                        "5.5", f"quality.delta_vs_fp16_pct is {q_delta!r}; "
+                        "the FP16 perplexity delta MUST be a number",
+                        "record the percentage change against the "
+                        "same-session FP16 baseline"))
+                if _is_pos(q_val) and _is_pos(q_fp16) and _is_num(q_delta):
+                    implied_delta = (q_val - q_fp16) / q_fp16 * 100.0
+                    if abs(q_delta - implied_delta) > 0.0501:
+                        v.append(Violation(
+                            "5.5", f"quality.delta_vs_fp16_pct is "
+                            f"{q_delta!r} but value {q_val!r} vs fp16_value "
+                            f"{q_fp16!r} implies {implied_delta:.3f}%",
+                            "the stored quality delta must follow from the "
+                            "two stored perplexities"))
+            elif precision != "FP16" and not str(
+                    q.get("delta_note") or "").strip():
+                v.append(Violation(
+                    "5.5", "quality has no fp16_value/delta_vs_fp16_pct and "
+                    "no delta_note",
+                    "an absolute perplexity alone says nothing about the "
+                    "quantization: record the same-session FP16 baseline "
+                    "pair or disclose the gap in delta_note"))
+        elif qb == "unavailable":
+            if not str(q.get("error") or "").strip():
+                v.append(Violation(
+                    "5.5", "quality.basis is unavailable without recording "
+                    "error",
+                    "an unavailable probe MUST say what failed; an empty "
+                    "unavailable block hides the failure"))
+            leaked = [f for f in ("value", "fp16_value",
+                                  "delta_vs_fp16_pct", "mean_nll",
+                                  "tokens_evaluated", "windows", "seq_len")
+                      if q.get(f) is not None]
+            if leaked:
+                v.append(Violation(
+                    "5.5", "quality.basis is unavailable but carries measured "
+                    f"field(s): {', '.join(leaked)}",
+                    "an unavailable quality probe must not carry measured "
+                    "numbers; drop them or mark the block measured"))
+
     # --- 4.6 Thermal state ---
     if th is None:
         v.append(Violation(
@@ -486,6 +745,21 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                 "6.4", f"thermal.basis is {th.get('basis')!r}",
                 "a card without a sensor MUST report basis: unavailable "
                 "rather than inventing a value"))
+        # 4.6.5 (r12): the peak is the maximum observed temperature over the
+        # arm, so it cannot be below the start, steady or end reading. Any
+        # recorded reading is graded, measured basis or not.
+        tpeak = th.get("temperature_peak_c")
+        if _is_num(tpeak):
+            for f in ("temperature_start_c", "temperature_end_c",
+                      "temperature_steady_c"):
+                tv = th.get(f)
+                if _is_num(tv) and tpeak < tv:
+                    v.append(Violation(
+                        "6.5", f"thermal.temperature_peak_c {tpeak!r} is "
+                        f"below thermal.{f} {tv!r}",
+                        "the peak is the maximum temperature observed "
+                        "during the arm and cannot be lower than its start, "
+                        "steady or end reading"))
         if th.get("basis") == "measured":
             # 4.6.1: warm-up count + temperatures at start/end/peak are
             # unconditionally required; the steady temperature is excused
@@ -611,6 +885,25 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
     pt = r.get("power_trace") or {}
     if pt:
         l0r = pt.get("l0_revision")
+        # Schema 1.4 (r12): a measured report that carries a power_trace
+        # block must ship a full-L0 measure-window sidecar per arm. The
+        # headline chain and the achieved-rate check are only re-derivable
+        # from evidence; relabelling stream=whole_run, omitting `stream`, or
+        # dropping an L0 field must not leave a measured report with the
+        # headline and no file that produced it.
+        if measured_claim:
+            for role in _required_l0_roles(r, pt.get("files") or []):
+                if not any(fe.get("role") == role and _l0_complete(fe)
+                           for fe in pt.get("files") or []):
+                    v.append(Violation(
+                        "7.2", "power_trace.files: no verifiable L0 "
+                        f"measure-window sidecar for role {role!r}",
+                        "a measured report with a power_trace block MUST "
+                        "carry a stream=measure_window sidecar per arm with "
+                        "sha256, bytes, sample_window and integral: the "
+                        "headline is only re-derivable from that file, so "
+                        "relabelling the stream or deleting the L0 fields "
+                        "cannot switch the evidence off"))
         for i, fe in enumerate(pt.get("files") or []):
             tag = f"power_trace.files[{i}] ({fe.get('file', '?')})"
             stream = fe.get("stream", "whole_run")  # absent = pre-r7 whole-run
@@ -620,13 +913,15 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                     "sidecar file to carry a sha256 digest",
                     "the revision stamp makes presence decidable: a 1.3-r7 "
                     "report with a digest-less file is incomplete, not old"))
-            if stream == "measure_window":
-                for key in ("sha256", "bytes", "sample_window", "integral"):
+            claims_l0 = (stream == "measure_window"
+                         or "sample_window" in fe or "integral" in fe)
+            if claims_l0:
+                for key in _L0_KEYS:
                     if key not in fe:
                         v.append(Violation(
-                            "7.2", f"{tag}: stream=measure_window files "
+                            "7.2", f"{tag}: an L0 claim (stream={stream!r}) "
                             f"must carry {key}",
-                            "the measure-window sidecar is the verification "
+                            "a measure-window sidecar is the verification "
                             "target that re-derives total_energy_joules; a "
                             "partial L0 claim must not pass as a full one"))
             sw = fe.get("sample_window")
@@ -963,7 +1258,10 @@ def check_dataset_eligible(r: dict, report_dir: Path | None = None) -> list[Viol
     is a claim that those CSVs travel with the report, so the files must
     actually sit next to it (and stay inside its directory). report_dir=None
     (a dict-only caller) cannot verify presence and is graded as unverified,
-    not as present."""
+    not as present. Schema 1.4 (r12) adds verifiability: on-disk bytes must
+    match the declared sha256 and byte count, and every required arm must
+    carry a full-L0 stream=measure_window sidecar (a digest-less whole_run
+    entry is not a verifiable dataset sidecar)."""
     v: list[Violation] = []
     res = r.get("results", {}) or {}
     pt = r.get("power_trace") or {}
@@ -996,6 +1294,45 @@ def check_dataset_eligible(r: dict, report_dir: Path | None = None) -> list[Viol
                     "dataset eligibility requires the power-trace sidecar to "
                     "ship with the report: copy the CSV next to energy.json "
                     "or drop the power_trace block"))
+            else:
+                # r12: dataset eligibility is not a presence check. The bytes
+                # on disk must match the declared digest and byte count, and
+                # the arm(s) must carry a full-L0 measure-window target.
+                try:
+                    raw_bytes = (report_dir / fp).read_bytes()
+                except OSError:
+                    raw_bytes = None
+                if raw_bytes is not None:
+                    ds = fe.get("sha256")
+                    if ds is not None:
+                        actual = hashlib.sha256(raw_bytes).hexdigest()
+                        if actual != ds:
+                            v.append(Violation(
+                                "5/4.4.3", f"{tag}: recomputed sha256 "
+                                f"{actual[:16]}... does not match the "
+                                "declared digest",
+                                "dataset eligibility requires the sidecar "
+                                "that travels with the report to be the one "
+                                "the report describes"))
+                    db = fe.get("bytes")
+                    if isinstance(db, int) and not isinstance(db, bool) \
+                            and db != len(raw_bytes):
+                        v.append(Violation(
+                            "5/4.4.3", f"{tag}: sidecar file {fp!r} is "
+                            f"{len(raw_bytes)} bytes on disk but the report "
+                            f"declares {db}",
+                            "dataset eligibility requires the sidecar byte "
+                            "count to match the file that travels with the "
+                            "report"))
+        for role in _required_l0_roles(r, files):
+            if not any(fe.get("role") == role and _l0_complete(fe)
+                       for fe in files):
+                v.append(Violation(
+                    "5/4.4.3", "power_trace.files: no verifiable L0 "
+                    f"measure-window sidecar for role {role!r}",
+                    "dataset eligibility requires a digest-verifiable "
+                    "stream=measure_window sidecar per arm (sha256, bytes, "
+                    "sample_window, integral) present next to the report"))
     if r.get("measurement", {}).get("sample_rate_hz") is None:
         v.append(Violation("1.2", "achieved sample_rate_hz not recorded"))
     if res.get("basis") != "measured":

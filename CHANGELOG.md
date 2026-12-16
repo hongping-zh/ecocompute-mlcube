@@ -1,7 +1,8 @@
 # Changelog
 
-Release history of the ecocompute-energy MLCube. Tags follow `schema-1.3-rN`
-(the release train); the in-report `l0_revision` field tracks the L0 sampler
+Release history of the ecocompute-energy MLCube. Tags follow the schema
+version plus a release counter (`schema-1.3-r1` … `schema-1.3-r11`, then
+`schema-1.4-r12`); the in-report `l0_revision` field tracks the L0 sampler
 revision separately (e.g. the r6 release shipped `1.3-r7` L0 fields; the
 r7 tag carries them forward).
 
@@ -9,7 +10,11 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
-## main (unreleased, after schema-1.3-r11)
+## schema-1.4-r12 (2026-12-16)
+
+Release over r11: the first tagged `schema-1.4-r12`, collecting the post-r11
+fixes that were on `main` plus the r12 verification tightening. 1.3 reports
+remain valid.
 
 - **Validator: the basis-relabel bypass is closed.** The measured-report checks
   (4.1.4 provenance, 4.2 same-session FP16 baseline, 4.7.7 headline chain) all
@@ -27,8 +32,77 @@ page and in `TECHNICAL.md` ("Pinned artifacts").
   - The 4.7.7 headline chain requires all three fields on a measured claim and
     still closes the arithmetic whenever those fields are present, whatever
     the labels say.
-  - Tests: +5 (285 total). `tools/validate.py`'s hash moves
-    (`ceb800a7…`); the schema is unchanged (`8546a969…`).
+- **Schema 1.4 (`ecocompute-energy/1.4`).** `schema_version` enum gains
+  `ecocompute-energy/1.4` (1.3 reports remain valid; the conditional schema
+  rules accept both) and the `sample_rate_hz` fractional-number relaxation is
+  now a released schema change rather than an unversioned edit on `main`. The
+  validator, not the schema, still enforces the 10 Hz floor.
+- **Validator: full-L0 per-arm targets (schema 1.4 / r12).** Changing a sidecar
+  `stream` to `whole_run` or deleting the `stream` field used to disable both
+  the 4.7.7 integral↔headline link and the 4.1.2 achieved-rate check while the
+  report stayed conformant: the headline chain still existed, but no file was
+  required to prove the total came from it. Now a measured report carrying a
+  `power_trace` block must name a complete full-L0 `stream: "measure_window"`
+  entry (`sha256`, `bytes`, `sample_window`, `integral`) for each required arm
+  — `primary`, plus `fp16_baseline` when an FP16 comparison is claimed.
+  Relabelling the primary sidecar as `whole_run` (or dropping `stream`) is a
+  §4.7.2 violation, schema-valid at best; any partial L0 claim must carry all
+  four fields; an FP16-only run needs only the primary target, and a measured
+  report without a `power_trace` block stays conformant.
+- **`dataset-eligible` requires verifiable sidecars.** The profile now
+  recomputes each declared sidecar's sha256 over the bytes on disk, checks the
+  declared `bytes` against the file size, and requires a complete full-L0
+  `measure_window` sidecar per required arm. A self-contained fixture without
+  L0 fields, a missing CSV, a tampered CSV or a lying byte count no longer
+  earns `dataset-eligible`; a dict-only caller without the report directory
+  gets the unverified violation instead of a pass.
+- **Four weak checks closed** (none gated on the declared `basis` label):
+  - §4.7.9 power/throughput self-consistency: when `avg_power_watts`,
+    `throughput_tokens_per_s` and `energy_per_token_mj` are present (or the
+    `fp16_*` baseline triple), `power / throughput × 1000` must reproduce the
+    stored per-token headline within stored rounding.
+  - §4.6.5 thermal sanity: `thermal.temperature_peak_c` cannot be below any
+    recorded start, steady or end temperature, whatever `thermal.basis` says.
+  - §4.3.2 `engine.model_format` participates in no-relabelling: a foreign
+    quantized format (GGUF/GGML/GPTQ/AWQ/FP8/int4/int8/…) or the other
+    bitsandbytes width contradicting `workload.precision` is a violation; a
+    `Q4_0` run needs an artifact naming `q4_0`; `FP16` with e.g. `gguf-f16`
+    stays allowed.
+  - §4.5.5 quality block: a measured block's `value` must equal `exp(mean_nll)`
+    within rounding, `delta_vs_fp16_pct` must follow from `value`/`fp16_value`
+    (recorded together; a non-FP16 run without the pair needs `delta_note`),
+    `tokens_evaluated`/`windows`/`seq_len` must be positive integers and the
+    corpus must carry `name`/`bytes`/`sha256`; an `unavailable` block must
+    record `error` and leak no measured numbers.
+- **Container `REFERENCE` per-card fits.** `entrypoint.py` now carries the
+  published per-card delta fits for the Ada RTX 4090 (NF4, INT8) and RTX 4090D
+  (NF4), matched against the NVML product name and used for no-GPU fallbacks
+  ahead of the pooled class curve (`RTX 4090 D` is not swallowed by `RTX 4090`);
+  unknown cards fall back to the class curve and FP16 absolute energy stays
+  class-level. The measured range of the chosen fit grades interpolation vs
+  extrapolation.
+- **Post-r11 container fixes carried into this release.** The image ships
+  `tools/validate.py` (so `entrypoint.py validate` works inside the image);
+  the built-in stdlib schema checker covers `pattern`, `minLength`, `allOf`,
+  `if`/`then`/`else` and refuses unknown assertion keywords; the base image is
+  CUDA 13.0.3 / Ubuntu 24.04 matching the cu13 lock; `doctor.py` reports an
+  empty NVML device list gracefully; `quickstart.sh` accepts
+  `ECOCOMPUTE_BATCH_SIZE` and defaults to a digest-pinned image; sidecar
+  grading runs on every readable sidecar whatever its `stream`, and
+  `dataset-eligible` requires listed files to exist.
+- **Fixtures, examples and docs.** `tests/fixtures/conformant-v1.1.json` and
+  `examples/energy.measured.illustrative.json` are schema 1.4 with real
+  synthetic full-L0 sidecar CSVs (`power_trace_measure.csv`,
+  `power_trace_fp16_measure.csv`); the old digest-less fixture CSVs are gone.
+  `tests/data/curves.snapshot.json` carries the `per_card` curves and the
+  drift test compares per-card predictions. Repeat-run copy no longer claims
+  "~2 minutes": a run takes several minutes because each arm may wait up to
+  240 s of enforced cooldown. `tools/check_release_pins.py` tracks the
+  `schema-1.4-rN` train.
+- **Pinned artifact hashes.** `schema/energy.schema.json` moves to
+  `094bec15…`; `tools/validate.py` moves to `df5b2d55…` (full hashes in
+  TECHNICAL.md "Pinned artifacts" and on the release page). Tests: 311 total
+  (was 285 at r11).
 
 ## schema-1.3-r11 (2026-12-15)
 

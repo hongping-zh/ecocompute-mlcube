@@ -156,6 +156,9 @@ Field by field:
   work is invisible to the energy figure.
 - `model_format` / `model_artifact` — the honest artifact format and, when
   available, its hash: what was actually loaded, not what it resembles.
+  Since schema 1.4-r12 the validator compares `model_format` against
+  `workload.precision` (§4.3.2): a foreign quantized family or the other
+  bitsandbytes width is a relabelling violation, not a pass.
 - `tokenizer.source` — where the token counter comes from: `hf` (the
   model's canonical `AutoTokenizer`) or `embedded-gguf` (the vocabulary
   embedded in the GGUF file). Deliberately not a hash or version: the
@@ -192,10 +195,18 @@ Design decisions (settled in [issue #19](https://github.com/hongping-zh/ecocompu
   Q4_K_M run must not set `precision: "NF4"`; it records its honest artifact
   in `engine.model_format`. The validator flags
   `engine.name != transformers` combined with `precision: NF4/INT8` as a
-  relabelling violation. Which `workload.precision` values a non-reference
-  engine may carry at all is the remaining open format decision in issue #19
-  — until it is settled, a GGUF quantized arm cannot pass validation, and
-  that is the correct, honest behaviour.
+  relabelling violation. Since schema 1.4-r12 it also grades
+  `engine.model_format` itself whenever it is present (§4.3.2): a foreign
+  quantized family token (GGUF/GGML/GPTQ/AWQ/FP8/int4/int8/…) or the other
+  bitsandbytes width contradicts a `precision` of NF4 or INT8 (so NF4 cannot
+  be recorded as INT8 and a GGUF artifact cannot stand in for either), a
+  `Q4_0` run needs an artifact naming `q4_0`, and `FP16` with e.g.
+  `gguf-f16` stays allowed. A `transformers` engine name alone is no longer
+  a pass when the recorded artifact says otherwise. Which
+  `workload.precision` values a non-reference engine may carry at all is the
+  remaining open format decision in issue #19 — until it is settled, a GGUF
+  quantized arm cannot pass validation, and that is the correct, honest
+  behaviour.
 - **Cross-engine runs are engine-relative.** A report whose `engine.name` is
   not `transformers` is a valid measurement but never poolable with the
   v1.1.0 transformers reference curves: the validator rejects it at

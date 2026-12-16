@@ -16,7 +16,7 @@
 # Run with --dry-run to see what would happen without executing anything.
 set -euo pipefail
 
-RELEASE="schema-1.3-r11"
+RELEASE="schema-1.4-r12"
 BASE_URL="https://github.com/hongping-zh/ecocompute-mlcube/releases/download/${RELEASE}"
 # The published quickstart.sh defaults to the moving :latest tag. Pin the
 # container by digest here (r11 image, built from release commit 3890d75) so
@@ -80,7 +80,9 @@ What it does:
   Downloads the ecocompute-mlcube container (or installs natively if Docker is
   unavailable), measures the energy of one (GPU x model x precision) config
   against its own FP16 baseline via NVML power sampling, and writes a
-  schema-validated energy.json. The whole run takes ~2 minutes with warm caches.
+  schema-validated energy.json. With warm caches a run takes several minutes:
+  two measured arms, each preceded by an enforced cooldown of up to 240 s
+  (the first run also downloads the image and the model).
 
   Output goes to ./ecocompute-out/energy.json. Nothing is uploaded anywhere.
 EOF

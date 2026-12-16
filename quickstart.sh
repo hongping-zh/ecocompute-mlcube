@@ -4,8 +4,8 @@
 # Recommended way to run this (verify before you execute - a release is
 # immutable and checksummed; `main` is neither):
 #
-#   curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.3-r11/quickstart.sh
-#   curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.3-r11/SHA256SUMS
+#   curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r12/quickstart.sh
+#   curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r12/SHA256SUMS
 #   sha256sum -c SHA256SUMS
 #   bash quickstart.sh
 #
@@ -59,7 +59,7 @@
 #   ECOCOMPUTE_BATCH_SIZE  batch size        (default 1 = SingleStream; >1 is the
 #                          Offline scenario - schema-valid but not v1.1-core)
 #   ECOCOMPUTE_ITERATIONS  decode runs      (default 10, as in the published dataset)
-#   ECOCOMPUTE_IMAGE       image ref        (default the schema-1.3-r11 image pinned by
+#   ECOCOMPUTE_IMAGE       image ref        (default the schema-1.4-r12 image pinned by
 #                          digest, ghcr.io/hongping-zh/ecocompute-mlcube@sha256:8827c602...;
 #                          a tag such as :latest is a moving label - override only
 #                          deliberately, e.g. ECOCOMPUTE_IMAGE=<ref>@sha256:...)
@@ -68,7 +68,7 @@
 #   ECOCOMPUTE_NO_BUILD=1  fail instead of building locally when the pull fails
 #   ECOCOMPUTE_MODE        docker | native  (default: docker if usable, else native)
 #   ECOCOMPUTE_REF         git ref to clone (default: main). Pin a release tag
-#                          (e.g. schema-1.3-r11) for a reproducible native run;
+#                          (e.g. schema-1.4-r12) for a reproducible native run;
 #                          existing checkouts at another ref are re-cloned.
 #   ECOCOMPUTE_SRC         checkout dir for native mode (default: on the data disk)
 #   ECOCOMPUTE_PREFETCH=1  ask the site for its prediction first and print it next
