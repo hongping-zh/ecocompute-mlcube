@@ -61,14 +61,17 @@ ecocompute-mlcube/
 
 The report schema is defined in [`schema/energy.schema.json`](schema/energy.schema.json).
 
-**Core fields (always present):**
-- `total_energy_j` — joules for the measurement window
-- `tokens` — total tokens generated
-- `energy_per_token_mj` — millijoules per 1000 tokens
+**Core fields:** the top-level `schema_version`, `benchmark`, `scenario`, `system_under_test`, `workload`, `measurement` and `results` blocks are required. Inside `results`:
+- `total_energy_joules` — joules for the measurement window (`null` when unavailable)
+- `tokens_generated` — total tokens generated (`null` when unavailable)
+- `energy_per_token_mj` — millijoules per generated token (equal to joules per 1k tokens; `null` when unavailable)
 - `avg_power_watts` — average power during decode
 - `throughput_tokens_per_s` — tokens per second
+- `fp16_energy_per_token_mj` — FP16 baseline per-token energy (non-FP16 runs)
 - `vs_fp16_energy_pct` — energy delta vs FP16 baseline (negative = savings)
-- `basis` — `measured` / `interpolated` / `extrapolated`
+- `basis` — `measured` / `interpolated` / `extrapolated` / `unavailable`
+
+Alongside `results`:
 - `measurement_source` — `direct-nvml` / `ecocompute-dataset`
 - `software` — versions of python, torch, CUDA, driver, packages; `matches_reference_pins` boolean
 
@@ -77,7 +80,10 @@ The report schema is defined in [`schema/energy.schema.json`](schema/energy.sche
 - `power_trace` — sidecar file metadata (schema 1.3)
 - `thermal` — GPU temperature at measurement start/end/peak (schema 1.3-r5)
 - `engine` — inference engine identity (schema 1.3-r6)
-- `results.fp16_avg_power_watts` / `results.fp16_throughput_tokens_per_s` — the FP16 arm's own power and throughput, inside the `results` block next to the fields they check (schema 1.3, added 2026-12, optional). They make the headline checkable: `vs_fp16_energy_pct = (P_q / P_fp16) × (T_fp16 / T_q) − 1`. Reports written before the fields existed simply omit them.
+
+**FP16-baseline fields inside `results` (schema 1.3, added 2026-12, optional):**
+- `results.fp16_avg_power_watts` / `results.fp16_throughput_tokens_per_s` — the FP16 arm's own power and throughput, next to the fields they check. They make the headline checkable: `vs_fp16_energy_pct = (P_q / P_fp16) × (T_fp16 / T_q) − 1`. Reports written before the fields existed simply omit them.
+- `results.fp16_cooldown_s` / `results.fp16_cooldown_converged` — the FP16 baseline arm's enforced cooldown wait and whether the card returned to its idle reference (schema 1.3-r10; `thermal.cooldown_*` describe the primary arm).
 
 ---
 
