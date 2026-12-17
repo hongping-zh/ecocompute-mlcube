@@ -1019,6 +1019,8 @@ def _crop_past_key_values(cache, length):
 
     ``DynamicCache.crop`` mutates newer transformers caches; older versions
     return a tuple of per-layer (key, value) tensors, which is rebuilt here.
+    Any other cache type is unsupported: failing loudly is safer than silently
+    decoding from an unrewound cache.
     """
     if cache is None:
         return cache
@@ -1036,7 +1038,9 @@ def _crop_past_key_values(cache, length):
             else:
                 cropped.append(layer)
         return tuple(cropped)
-    return cache
+    raise TypeError(
+        "unsupported KV cache type for cropping: %s"
+        % type(cache).__name__)
 
 
 def _prefill_for_decode(model, input_ids, attention_mask):
@@ -1054,18 +1058,19 @@ def _prefill_for_decode(model, input_ids, attention_mask):
 
 
 def _decode_cached(model, cache, seed_token, prompt_len, tokens, batch_size, torch):
-    """Run exactly ``tokens`` greedy decode steps on a cached prompt prefix.
+    """Generate exactly ``tokens`` greedy tokens per sequence from a cached prompt.
 
-    Each step feeds one new token with explicit position_ids/attention_mask,
-    matching a single-stream ``model.generate`` decode pass without re-running
-    the prompt prefill. The cache is rewound to ``prompt_len`` first so repeated
-    iterations all decode from the same prefill state. Returns
-    ``(cache, last_token, tokens_generated)``.
+    The prefill's greedy argmax is the first generated token, so only
+    ``tokens - 1`` further forward passes are needed. Each step feeds one new
+    token with explicit position_ids/attention_mask, matching a single-stream
+    ``model.generate`` decode pass without re-running the prompt prefill. The
+    cache is rewound to ``prompt_len`` first so repeated iterations all decode
+    from the same prefill state. Returns ``(cache, last_token, tokens_generated)``.
     """
     cache = _crop_past_key_values(cache, prompt_len)
     next_token = seed_token
-    total_new = 0
-    for step in range(int(tokens)):
+    steps = max(int(tokens) - 1, 0)
+    for step in range(steps):
         position_ids = torch.full(
             (batch_size, 1), prompt_len + step, dtype=torch.long,
             device=next_token.device)
@@ -1077,8 +1082,7 @@ def _decode_cached(model, cache, seed_token, prompt_len, tokens, batch_size, tor
                     use_cache=True)
         cache = out.past_key_values
         next_token = out.logits[:, -1, :].argmax(dim=-1, keepdim=True)
-        total_new += batch_size
-    return cache, next_token, total_new
+    return cache, next_token, max(int(tokens), 0) * int(batch_size)
 
 
 def measure_once(model_name, precision, batch_size, tokens, iterations, warmup, hz,
