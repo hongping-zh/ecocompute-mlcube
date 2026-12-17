@@ -2260,8 +2260,18 @@ def prefetch_prediction(api_base, params_b, arch, precision, batch, timeout=6.0)
         print(f"[ecocompute-mlcube] prefetch: site returned no prediction "
               f"({data.get('error', 'unknown')})", file=sys.stderr)
         return None
+    api_window = data.get("window_class") or "unknown"
     print(f"[ecocompute-mlcube] site prediction (/v1/estimate): vs_fp16 ~ {dp:+.1f}% "
-          f"(basis: {data.get('basis', '?')}) - will compare with the local result")
+          f"(basis: {data.get('basis', '?')}, window_class: {api_window}) - "
+          f"will compare with the local result")
+    if api_window == "legacy-generation-window":
+        print("[ecocompute-mlcube] warning: site prediction is legacy "
+              "generation-window, not directly comparable with this container's "
+              "decode-only measurement", file=sys.stderr)
+    elif api_window != "decode-only":
+        print(f"[ecocompute-mlcube] warning: site prediction window_class is "
+              f"{api_window}; comparability with this container's decode-only "
+              f"measurement is unverified", file=sys.stderr)
     return data
 
 

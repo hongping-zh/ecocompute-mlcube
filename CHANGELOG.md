@@ -41,6 +41,11 @@ No release tag, image or Zenodo deposit has been cut for this entry.
   reference for legacy generation-window reports. The site-edition v1.2 has
   no Zenodo DOI yet, and the latest archived software record remains r11
   (`10.5281/zenodo.25240683`).
+- **`--prefetch` names the site curve's window class.** The prefetch notice now
+  prints the estimator response's `window_class` (or `unknown` if absent) and
+  emits an explicit warning when the site's legacy generation-window prediction
+  is not directly comparable with the container's decode-only measurement,
+  instead of presenting them as a like-for-like pair.
 - **Tests.** Fixtures and examples declare the class; new tests cover missing,
   invalid, decode-only and legacy-generation-window cases in the validator and
   regression tool, plus the container and no-GPU paths.
