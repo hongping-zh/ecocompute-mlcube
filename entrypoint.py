@@ -39,6 +39,7 @@ import time
 from pathlib import Path
 
 SCHEMA_VERSION = "ecocompute-energy/1.4"
+PROTOCOL_VERSION = "ecocompute-protocol/1.2"
 # 1.1 added the optional `quality` block; 1.2 (protocol 1.1) added `thermal`;
 # 1.3 adds the optional `power_trace` block: raw NVML sidecar samples covering
 # the whole run, so the measurement window can be re-cut post hoc.
@@ -1600,6 +1601,7 @@ def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
         )
     report = {
         "schema_version": SCHEMA_VERSION,
+        "protocol_version": PROTOCOL_VERSION,
         "benchmark": "ecocompute-energy-methodology",
         "follows_mlcommons_energy_reporting_conventions": True,
         "certified_benchmark_result": False,

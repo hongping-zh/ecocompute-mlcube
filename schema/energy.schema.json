@@ -7,6 +7,7 @@
   "required": ["schema_version", "benchmark", "scenario", "system_under_test", "workload", "measurement", "results"],
   "properties": {
     "schema_version": {"type": "string", "enum": ["ecocompute-energy/1.0", "ecocompute-energy/1.2", "ecocompute-energy/1.3", "ecocompute-energy/1.4"]},
+    "protocol_version": {"type": "string", "pattern": "^ecocompute-protocol/[0-9]+\\.[0-9]+$", "description": "Protocol version the report claims to follow (Protocol v1.2 §4.4.5). A measured decode-only report MUST declare ecocompute-protocol/1.2 or later; tools/validate.py enforces the version floor. Legacy v1.1 reports may omit the field; the container writes ecocompute-protocol/1.2 on current main."},
     "benchmark": {"type": "string", "const": "ecocompute-energy-methodology"},
     "follows_mlcommons_energy_reporting_conventions": {"type": "boolean"},
     "certified_benchmark_result": {"type": "boolean", "const": false},

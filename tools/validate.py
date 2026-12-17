@@ -582,6 +582,30 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
         v.append(Violation(
             "4.4", f"measurement.window_class is {wclass!r}; expected "
             "decode-only or legacy-generation-window"))
+    # Protocol v1.2 §4.4.5: a decode-only report MUST claim the protocol
+    # version that defines its window class (1.2 or later). Legacy reports
+    # predating v1.2 may omit protocol_version.
+    pver = r.get("protocol_version")
+    if measured_claim and wclass == "decode-only":
+        if not pver:
+            v.append(Violation(
+                "4.4", "protocol_version not stated for a decode-only report",
+                "a decode-only report MUST declare protocol_version "
+                "ecocompute-protocol/1.2 or later (Protocol v1.2 §4.4.5)"))
+        else:
+            pm = re.fullmatch(r"ecocompute-protocol/(\d+)\.(\d+)", str(pver))
+            if pm is None:
+                v.append(Violation(
+                    "4.4", f"protocol_version is {pver!r}; expected "
+                    "ecocompute-protocol/MAJOR.MINOR",
+                    "record protocol_version ecocompute-protocol/1.2 or later "
+                    "for a decode-only report"))
+            elif tuple(int(x) for x in pm.groups()) < (1, 2):
+                v.append(Violation(
+                    "4.4", f"protocol_version {pver!r} predates Protocol v1.2 "
+                    "on a decode-only report",
+                    "a decode-only report MUST declare protocol_version "
+                    "ecocompute-protocol/1.2 or later (Protocol v1.2 §4.4.5)"))
 
     # --- 4.5 Report contents ---
     pkgs = sw.get("packages", {}) or {}

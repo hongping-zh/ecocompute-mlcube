@@ -41,6 +41,13 @@ No release tag, image or Zenodo deposit has been cut for this entry.
   reference for legacy generation-window reports. The site-edition v1.2 has
   no Zenodo DOI yet, and the latest archived software record remains r11
   (`10.5281/zenodo.25240683`).
+- **Reports claim their protocol version.** Top-level `protocol_version` is now
+  an optional schema field matching `ecocompute-protocol/MAJOR.MINOR`; the
+  container writes `ecocompute-protocol/1.2` on every report. The validator
+  enforces Protocol v1.2 §4.4.5: a measured `decode-only` report MUST declare
+  `protocol_version` `ecocompute-protocol/1.2` or later (missing or older fails
+  closed; a malformed value is schema-invalid), while legacy v1.1 reports may
+  omit the field.
 - **Tests.** Fixtures and examples declare the class; new tests cover missing,
   invalid, decode-only and legacy-generation-window cases in the validator and
   regression tool, plus the container and no-GPU paths.
