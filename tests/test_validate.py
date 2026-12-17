@@ -213,6 +213,7 @@ def test_measured_report_requires_a_machine_readable_window_class():
 
     d = load("conformant-v1.1.json")
     d["measurement"]["window_class"] = "decode-only"
+    d["protocol_version"] = "ecocompute-protocol/1.2"
     verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
     assert verdict == "protocol-conformant", viol
 
@@ -220,6 +221,30 @@ def test_measured_report_requires_a_machine_readable_window_class():
     d["measurement"]["window_class"] = "roughly-generation"
     verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
     assert verdict == "schema-invalid", viol
+
+
+def test_decode_only_report_requires_protocol_version_1_2_or_later():
+    """Protocol v1.2 §4.4.5: a decode-only report's window class MUST match
+    the protocol it claims to follow (ecocompute-protocol/1.2 or later)."""
+    d = load("conformant-v1.1.json")
+    d["measurement"]["window_class"] = "decode-only"
+    verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("protocol_version not stated" in x for x in viol), viol
+
+    d["protocol_version"] = "ecocompute-protocol/1.1"
+    verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("predates Protocol v1.2" in x for x in viol), viol
+
+    d["protocol_version"] = "ecocompute-protocol/1.10"
+    verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+
+    d["protocol_version"] = "ecocompute-protocol/v1.2"
+    verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "schema-invalid", viol
+    assert "does not match" in viol[0], viol
 
 
 def test_measured_report_requires_nvml_method():

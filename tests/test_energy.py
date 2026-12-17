@@ -1453,6 +1453,7 @@ def test_measured_report_reaches_protocol_conformant(monkeypatch):
                               fp16_measured=_measured(energy_per_token_mj=30.0))
     jsonschema.validate(report, SCHEMA)
     # the three #29 records are present on the CLI-generated report
+    assert report["protocol_version"] == "ecocompute-protocol/1.2"
     assert report["workload"]["decoding"] == "greedy"
     assert report["measurement"]["window"] == "generation"
     assert report["measurement"]["window_class"] == "decode-only"
@@ -1486,6 +1487,7 @@ def test_dry_run_records_the_workload_facts_but_not_an_arm_order(tmp_path):
     Its reference values come from the legacy generation-window curves, and
     the report says so in the machine-readable window_class and in the note."""
     report = run_cli(tmp_path, "--gpu_arch", "blackwell", "--params_b", "3")
+    assert report["protocol_version"] == "ecocompute-protocol/1.2"
     assert report["workload"]["decoding"] == "greedy"
     assert report["measurement"]["window"] == "generation"
     assert report["measurement"]["window_class"] == "legacy-generation-window"
