@@ -47,7 +47,9 @@ No release tag, image or Zenodo deposit has been cut for this entry.
   `tools/check_release_pins.py` now also verifies that the active image digests
   in `quickstart.sh` and `run.sh` agree, every digest prefix in current-facing
   docs matches, the quickstart default ref is the release tag, and (when the
-  tag is fetched locally) the tag tree carries the same pins. The published
+  tag is fetched locally) the tag tree carries the same pins. `run.sh`'s
+  comment no longer claims the published quickstart defaults to `:latest`;
+  both default to the digest-pinned r13 image. The published
   `schema-1.4-r13` tag tree (`98c0ae0`) is an explicit documented historical
   exception: it still carries the r12 digest and `main` ref, while follow-up
   commit `ff45355` pinned the r13 digest and supplied the uploaded release

@@ -73,6 +73,8 @@ def test_quickstart_defaults_to_the_pinned_digest_and_reads_batch_size():
     rs = _read("run.sh")
     assert f'{PREFIX}_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@{DIGEST}' in rs
     assert "ecocompute-mlcube:latest" not in rs
+    assert "defaults to the moving :latest tag" not in rs
+    assert "defaults to the r13 image pinned by digest" in rs
     assert f'export {PREFIX}_IMAGE="$IMAGE"' in rs
 
 
