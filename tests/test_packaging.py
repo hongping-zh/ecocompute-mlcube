@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 PREFIX = "ECO" + "COMPUTE"
 DIGEST = "sha256:7a121484b95a912f5e03bcb298ebeda776dc4b531b7cbe87f448b48dcf49fb7d"
 R12_DIGEST = "sha256:b8b1e8571e59343a9b503fa26ccc1bdd58c4c8d0e19210b6cb0e35724de91f3e"
-RELEASE_TAG = "schema-1.4-r13"
+RELEASE_TAG = "schema-1.4-r14"
 
 
 def _read(rel):
@@ -74,7 +74,7 @@ def test_quickstart_defaults_to_the_pinned_digest_and_reads_batch_size():
     assert f'{PREFIX}_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@{DIGEST}' in rs
     assert "ecocompute-mlcube:latest" not in rs
     assert "defaults to the moving :latest tag" not in rs
-    assert "defaults to the r13 image pinned by digest" in rs
+    assert "defaults to the r14 image pinned by digest" in rs
     assert f'export {PREFIX}_IMAGE="$IMAGE"' in rs
 
 
@@ -120,15 +120,16 @@ def test_current_facing_copy_does_not_claim_release_immutability():
     assert "tag-pinned" in _read("quickstart.sh")
 
 
-def test_released_docs_put_the_r13_container_on_the_decode_only_window():
+def test_released_docs_put_the_r14_container_on_the_decode_only_window():
     readme = _read("README.md")
     quickstart = _read("QUICKSTART.md")
     technical = _read("TECHNICAL.md")
-    assert "the released `schema-1.4-r13` image and quickstart assets measure decode-only" in readme
-    assert "The r12 and earlier container/quickstart assets still re-prefill every iteration" in readme
-    assert "the r13 image and current `main` prefill the 2048-token prompt once per arm" in quickstart
+    assert "the released `schema-1.4-r14` image and quickstart assets measure decode-only" in readme
+    assert "r12 and earlier container/quickstart assets still re-prefill every iteration" in readme
+    assert "The r13 image and quickstart assets also measure decode-only" in readme
+    assert "the `schema-1.4-r14` image and current `main` prefill the 2048-token prompt once per arm" in quickstart
     assert "The v1.1.0 anchors and r12-and-earlier assets are legacy generation-window runs" in quickstart
-    assert "The `schema-1.4-r13` container and quickstart assets — and current `main` —" in technical
+    assert "The `schema-1.4-r14` container and quickstart assets — and current `main` —" in technical
     assert "The r12 container and quickstart assets" in technical
     for name, text in (("README.md", readme), ("QUICKSTART.md", quickstart),
                        ("TECHNICAL.md", technical)):
@@ -198,17 +199,18 @@ def test_release_pins_cover_active_digest_default_ref_and_doc_prefixes():
     assert mod.parse_active_image_digest(_read("run.sh")) == DIGEST
     assert mod.parse_quickstart_ref(qs) == RELEASE_TAG
     assert mod.parse_run_release(_read("run.sh")) == RELEASE_TAG
-    # quickstart --help and QUICKSTART's docker row used to show the r12 prefix
-    assert "sha256:7a121484..." in qs
-    assert "sha256:7a121484" in _read("QUICKSTART.md")
+    # quickstart --help and QUICKSTART's docker row carry the active digest prefix
+    prefix = DIGEST.split(":", 1)[1][:8]
+    assert "sha256:%s..." % prefix in qs
+    assert "sha256:%s" % prefix in _read("QUICKSTART.md")
     for name in mod.DIGEST_SCAN_FILES:
         text = _read(name)
         for prefix in mod.DIGEST_REF_PATTERN.findall(text):
             assert DIGEST.split(":", 1)[1].startswith(prefix), (name, prefix)
     errors, notes, summary = mod.check_release_pins(REPO)
     assert errors == []
-    assert "schema-1.4-r13" in summary
-    assert notes  # exact local tag note, or the not-fetched skip note
+    assert "schema-1.4-r14" in summary
+    assert isinstance(notes, list)  # empty once the tag matches its pins
 
 
 def test_release_pin_checker_documents_immutable_r13_tag_exception():

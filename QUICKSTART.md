@@ -45,8 +45,8 @@ Download the script from a tag-pinned, checksummed release, verify checksum, the
 
 ```bash
 # Download
-curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r13/quickstart.sh
-curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r13/SHA256SUMS
+curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r14/quickstart.sh
+curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r14/SHA256SUMS
 
 # Verify
 sha256sum -c SHA256SUMS
@@ -65,7 +65,7 @@ bash quickstart.sh
 - Container runs as non-root user (`ecocompute`)
 - `ECOCOMPUTE_READONLY=1` adds `--read-only` + tmpfs `/tmp`
 
-**Release pin note (r13):** the published `schema-1.4-r13` tag tree (`98c0ae0`) still carries the r12 image digest and `main` as quickstart's default checkout ref; the uploaded r13 `quickstart.sh` / `run-v7/run.sh` assets came from follow-up commit `ff45355`, which pins the r13 image digest. The tag is not moved. Current `main` defaults `ECOCOMPUTE_REF` to `schema-1.4-r13` and `tools/check_release_pins.py` records r13 as a documented historical exception; future releases must align the tag tree with their pins before assets are published.
+**Release pin note (r13):** the published r13 tag tree (`98c0ae0`) still carries the r12 image digest and `main` as quickstart's default checkout ref; the uploaded r13 `quickstart.sh` / `run-v7/run.sh` assets came from follow-up commit `ff45355`, which pins the r13 image digest. The tag is not moved. Current `main` defaults `ECOCOMPUTE_REF` to `schema-1.4-r14`, and the `schema-1.4-r14` tag tree carries the same pins as `main`; `tools/check_release_pins.py` records r13 as a documented historical exception and checks every later tag against its pins, and future releases must align the tag tree with their pins before assets are published.
 
 ### Method 2: Docker directly
 
@@ -277,7 +277,7 @@ A ROCm build of PyTorch on NVIDIA hardware (the hip-nvcc case) is still measured
 
 | Field | Meaning |
 |---|---|
-| `total_energy_j` | Total joules for the measurement window (decode-only in the r13 image and on current `main`: prefill happens once outside the window; r12 and earlier images include per-iteration prefill) |
+| `total_energy_j` | Total joules for the measurement window (decode-only in the `schema-1.4-r14` image and on current `main`: prefill happens once outside the window; r12 and earlier images include per-iteration prefill) |
 | `tokens` | Total tokens generated (2560 by default: 256 tokens × 10 iterations) |
 | `energy_per_token_mj` | Millijoules per 1000 tokens |
 | `avg_power_watts` | Average power during decode |
@@ -291,7 +291,7 @@ A ROCm build of PyTorch on NVIDIA hardware (the hip-nvcc case) is still measured
 | `software.matches_reference_pins` | Whether versions match the published image pins |
 | `software.differs_from_reference_pins` | Packages that differ from the image pins (the `torch2.7-cu126` tier reports `bitsandbytes 0.46.0 != 0.43.3`) |
 
-**Window note:** the r13 image and current `main` prefill the 2048-token prompt once per arm outside the power sampler and then run 10 iterations of 256-token KV-cached decode. The v1.1.0 anchors and r12-and-earlier assets are legacy generation-window runs (per-iteration prefill included); they are not directly comparable with decode-only runs (see [TECHNICAL.md](TECHNICAL.md), "Context length and measurement-window comparability"). On current `main` the report also declares `measurement.window_class` (`decode-only` for measured runs, `legacy-generation-window` for the no-GPU reference path) and top-level `protocol_version: "ecocompute-protocol/1.2"`; the validator requires the class for a measured report and requires a decode-only report to claim `ecocompute-protocol/1.2` or later; the released r13 image predates both fields and states the window in `window_note` only.
+**Window note:** the `schema-1.4-r14` image and current `main` prefill the 2048-token prompt once per arm outside the power sampler and then run 10 iterations of 256-token KV-cached decode (the r13 image also measured decode-only, with an off-by-one decode loop). The v1.1.0 anchors and r12-and-earlier assets are legacy generation-window runs (per-iteration prefill included); they are not directly comparable with decode-only runs (see [TECHNICAL.md](TECHNICAL.md), "Context length and measurement-window comparability").
 
 ### What "basis" means
 

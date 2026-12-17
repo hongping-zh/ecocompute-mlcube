@@ -2,7 +2,7 @@
 
 Release history of the ecocompute-energy MLCube. Tags follow the schema
 version plus a release counter (`schema-1.3-r1` … `schema-1.3-r11`, then
-`schema-1.4-r12`, `schema-1.4-r13`); the in-report `l0_revision` field tracks the L0 sampler
+`schema-1.4-r12`, `schema-1.4-r13`, `schema-1.4-r14`); the in-report `l0_revision` field tracks the L0 sampler
 revision separately (e.g. the r6 release shipped `1.3-r7` L0 fields; the
 r7 tag carries them forward).
 
@@ -10,10 +10,16 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
-## Unreleased (2026-12-17) — Protocol v1.2 site edition: machine-readable window class
+## schema-1.4-r14 (2026-12-17) — Protocol v1.2: machine-readable window class and protocol_version
 
-Additive change on `main` after r13; `schema_version` stays `ecocompute-energy/1.4`.
-No release tag, image or Zenodo deposit has been cut for this entry.
+Release over r13 with no schema version bump: `schema_version` stays
+`ecocompute-energy/1.4`, while the report schema and validator advance
+additively (`026f2ca8…` / `db0763af…`, full hashes in TECHNICAL.md "Pinned
+artifacts" and on the release page) and the container fixes the decode-loop
+off-by-one, declares `protocol_version: "ecocompute-protocol/1.2"`, aligns
+`--prefetch` with the site curve's window class, and enforces release-pin
+integrity. 366 tests (was 352 at r13). No new Zenodo deposit was created for
+r14.
 
 - **Machine-readable window class.** `schema/energy.schema.json` adds the
   optional `measurement.window_class` enum (`legacy-generation-window` /
@@ -77,6 +83,11 @@ No release tag, image or Zenodo deposit has been cut for this entry.
 - **Tests.** Fixtures and examples declare the class; new tests cover missing,
   invalid, decode-only and legacy-generation-window cases in the validator and
   regression tool, plus the container and no-GPU paths.
+- **Pinned artifact hashes.** `schema/energy.schema.json` moves from `094bec15…`
+  to `026f2ca8…` (additive `measurement.window_class` enum and
+  `protocol_version` pattern); `tools/validate.py` moves from `e45dc4fb…` to
+  `db0763af…` (requires `window_class` for measured reports and
+  `protocol_version` 1.2+ on decode-only reports).
 
 ## schema-1.4-r13 (2026-12-17)
 

@@ -5,8 +5,8 @@
 # tag-pinned and checksummed, and any re-upload is recorded in its release
 # notes; `main` is neither pinned nor checksummed):
 #
-#   curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r13/quickstart.sh
-#   curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r13/SHA256SUMS
+#   curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r14/quickstart.sh
+#   curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r14/SHA256SUMS
 #   sha256sum -c SHA256SUMS
 #   bash quickstart.sh
 #
@@ -62,7 +62,7 @@
 #   ECOCOMPUTE_BATCH_SIZE  batch size        (default 1 = SingleStream; >1 is the
 #                          Offline scenario - schema-valid but not v1.1-core)
 #   ECOCOMPUTE_ITERATIONS  decode runs      (default 10, as in the published dataset)
-#   ECOCOMPUTE_IMAGE       image ref        (default the schema-1.4-r13 image pinned by
+#   ECOCOMPUTE_IMAGE       image ref        (default the schema-1.4-r14 image pinned by
 #                          digest, ghcr.io/hongping-zh/ecocompute-mlcube@sha256:7a121484...;
 #                          a tag such as :latest is a moving label - override only
 #                          deliberately, e.g. ECOCOMPUTE_IMAGE=<ref>@sha256:...)
@@ -70,7 +70,7 @@
 #   ECOCOMPUTE_GPU_ARGS    docker GPU flags (default "--gpus all"; e.g. --gpus "device=1")
 #   ECOCOMPUTE_NO_BUILD=1  fail instead of building locally when the pull fails
 #   ECOCOMPUTE_MODE        docker | native  (default: docker if usable, else native)
-#   ECOCOMPUTE_REF         git ref to fetch (default: schema-1.4-r13). Override
+#   ECOCOMPUTE_REF         git ref to fetch (default: schema-1.4-r14). Override
 #                          with another tag or branch (e.g. main) deliberately;
 #                          an existing checkout is updated in place to that ref
 #                          (fetch + checkout, never deleted, so its venv and
@@ -131,7 +131,7 @@ OUT="${ECOCOMPUTE_OUT:-$PWD/ecocompute-out}"
 read -r -a GPU_ARGS <<< "${ECOCOMPUTE_GPU_ARGS---gpus all}"
 CACHE="${ECOCOMPUTE_CACHE:-$HOME/.cache/ecocompute-hf}"
 REPO_URL="https://github.com/hongping-zh/ecocompute-mlcube.git"
-REPO_REF="${ECOCOMPUTE_REF:-schema-1.4-r13}"
+REPO_REF="${ECOCOMPUTE_REF:-schema-1.4-r14}"
 
 say()  { printf '\033[36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33m[warn]\033[0m %s\n' "$*" >&2; }
