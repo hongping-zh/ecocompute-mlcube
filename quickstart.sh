@@ -63,7 +63,7 @@
 #                          Offline scenario - schema-valid but not v1.1-core)
 #   ECOCOMPUTE_ITERATIONS  decode runs      (default 10, as in the published dataset)
 #   ECOCOMPUTE_IMAGE       image ref        (default the schema-1.4-r14 image pinned by
-#                          digest, ghcr.io/hongping-zh/ecocompute-mlcube@sha256:7a121484...;
+#                          digest, ghcr.io/hongping-zh/ecocompute-mlcube@sha256:04667168...;
 #                          a tag such as :latest is a moving label - override only
 #                          deliberately, e.g. ECOCOMPUTE_IMAGE=<ref>@sha256:...)
 #   ECOCOMPUTE_OUT         output directory (default ./ecocompute-out)
@@ -113,7 +113,7 @@ for arg in "$@"; do
   esac
 done
 
-IMAGE="${ECOCOMPUTE_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@sha256:7a121484b95a912f5e03bcb298ebeda776dc4b531b7cbe87f448b48dcf49fb7d}"
+IMAGE="${ECOCOMPUTE_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@sha256:04667168955463e3e0d6cb078c741e1e6956c8f0c258326fc9581b3b45d6529e}"
 MODEL="${ECOCOMPUTE_MODEL:-TinyLlama/TinyLlama-1.1B-Chat-v1.0}"
 PARAMS_B="${ECOCOMPUTE_PARAMS_B:-1.1}"
 PRECISION="${ECOCOMPUTE_PRECISION:-NF4}"

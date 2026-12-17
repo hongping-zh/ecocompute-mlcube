@@ -13,7 +13,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 PREFIX = "ECO" + "COMPUTE"
-DIGEST = "sha256:7a121484b95a912f5e03bcb298ebeda776dc4b531b7cbe87f448b48dcf49fb7d"
+DIGEST = "sha256:04667168955463e3e0d6cb078c741e1e6956c8f0c258326fc9581b3b45d6529e"
 R12_DIGEST = "sha256:b8b1e8571e59343a9b503fa26ccc1bdd58c4c8d0e19210b6cb0e35724de91f3e"
 RELEASE_TAG = "schema-1.4-r14"
 

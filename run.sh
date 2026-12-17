@@ -23,9 +23,9 @@ set -euo pipefail
 RELEASE="schema-1.4-r14"
 BASE_URL="https://github.com/hongping-zh/ecocompute-mlcube/releases/download/${RELEASE}"
 # The published quickstart.sh defaults to the r14 image pinned by digest.
-# Pin the same digest here (r14 image, built from the release commit) so the
-# one-liner runs exactly the reviewed image; ECOCOMPUTE_IMAGE still wins.
-IMAGE="${ECOCOMPUTE_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@sha256:7a121484b95a912f5e03bcb298ebeda776dc4b531b7cbe87f448b48dcf49fb7d}"
+# Pin the same digest here (r14 image, CI-built from release commit eb59786)
+# so the one-liner runs exactly the reviewed image; ECOCOMPUTE_IMAGE still wins.
+IMAGE="${ECOCOMPUTE_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@sha256:04667168955463e3e0d6cb078c741e1e6956c8f0c258326fc9581b3b45d6529e}"
 
 # ----------------------------------------------------------------- defaults --
 MODEL_SHORT=""

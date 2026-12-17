@@ -67,14 +67,14 @@ r14.
   closed; a malformed value is schema-invalid), while legacy v1.1 reports may
   omit the field.
 - **Release pin integrity.** `quickstart.sh` now defaults `ECOCOMPUTE_REF` to
-  `schema-1.4-r13` (matching its digest-pinned image), and its `--help` header
+  `schema-1.4-r14` (matching its digest-pinned image), and its `--help` header
   and `QUICKSTART.md` name that digest instead of the stale r12 `b8b1e857…`.
   `tools/check_release_pins.py` now also verifies that the active image digests
   in `quickstart.sh` and `run.sh` agree, every digest prefix in current-facing
   docs matches, the quickstart default ref is the release tag, and (when the
   tag is fetched locally) the tag tree carries the same pins. `run.sh`'s
   comment no longer claims the published quickstart defaults to `:latest`;
-  both default to the digest-pinned r13 image. The published
+  both default to the digest-pinned r14 image. The published
   `schema-1.4-r13` tag tree (`98c0ae0`) is an explicit documented historical
   exception: it still carries the r12 digest and `main` ref, while follow-up
   commit `ff45355` pinned the r13 digest and supplied the uploaded release
@@ -87,7 +87,12 @@ r14.
   to `026f2ca8…` (additive `measurement.window_class` enum and
   `protocol_version` pattern); `tools/validate.py` moves from `e45dc4fb…` to
   `db0763af…` (requires `window_class` for measured reports and
-  `protocol_version` 1.2+ on decode-only reports).
+  `protocol_version` 1.2+ on decode-only reports). The published `schema-1.4-r14`
+  image is `ghcr.io/hongping-zh/ecocompute-mlcube@sha256:04667168955463e3e0d6cb078c741e1e6956c8f0c258326fc9581b3b45d6529e`:
+  CI built it from the release commit `eb59786` (run 50018242479), the tagged
+  follow-up commit pins that digest (tag `schema-1.4-r14`), and a tag-triggered
+  build from the follow-up commit is a distinct manifest with identical runtime
+  code, schema and validator.
 
 ## schema-1.4-r13 (2026-12-17)
 
