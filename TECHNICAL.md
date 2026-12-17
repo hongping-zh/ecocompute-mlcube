@@ -232,7 +232,8 @@ measure **decode-only**: the prompt is tiled or truncated to `context_length`
 (2048 by default, clamped to the model's maximum positions) and prefilled once
 per arm *outside* the power-sampler window, then each measured iteration
 decodes 256 tokens from the cached KV prefix with the cache rewound to the
-prompt length. Both arms of a run use the same window.
+prompt length. The prefill logits yield the first greedy token; 255 cached
+forward passes complete the 256-token iteration. Both arms of a run use the same window.
 `measurement.window_note` describes the window, and on current `main` the
 machine-readable `measurement.window_class` is `decode-only` or
 `legacy-generation-window` (Protocol v1.2 §4.4); the validator requires the

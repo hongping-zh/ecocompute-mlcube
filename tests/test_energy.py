@@ -2370,7 +2370,7 @@ class _FakeTorch:
         return _FakeTensor(shape)
 
 
-def test_decode_cached_decodes_exactly_tokens_steps_and_rewinds_cache():
+def test_decode_cached_decodes_exactly_tokens_with_seed_as_first_and_rewinds_cache():
     prompt_len, tokens, batch = 5, 3, 1
     cache = _FakeCache(prompt_len)
     model = _FakeDecodeModel(cache)
@@ -2379,12 +2379,11 @@ def test_decode_cached_decodes_exactly_tokens_steps_and_rewinds_cache():
     cache, last, produced = ecc._decode_cached(
         model, cache, seed, prompt_len, tokens, batch, _FakeTorch())
     assert produced == 3
-    assert last.value == 3
-    assert cache.length == prompt_len + tokens
+    assert last.value == 2
+    assert cache.length == prompt_len + tokens - 1
     assert model.calls == [
         (5, 6, 0),
         (6, 7, 1),
-        (7, 8, 2),
     ]
 
     # A second iteration rewinds to the cached prompt prefix and replays the
@@ -2392,9 +2391,20 @@ def test_decode_cached_decodes_exactly_tokens_steps_and_rewinds_cache():
     model.calls.clear()
     cache, last, produced = ecc._decode_cached(
         model, cache, seed, prompt_len, tokens, batch, _FakeTorch())
-    assert produced == 3 and last.value == 3
+    assert produced == 3 and last.value == 2
     assert cache.crop_lengths == [prompt_len, prompt_len]
-    assert model.calls == [(5, 6, 0), (6, 7, 1), (7, 8, 2)]
+    assert model.calls == [(5, 6, 0), (6, 7, 1)]
+
+
+def test_decode_cached_single_token_is_just_the_prefill_seed():
+    cache = _FakeCache(5)
+    model = _FakeDecodeModel(cache)
+    cache, last, produced = ecc._decode_cached(
+        model, cache, _FakeToken(7), 5, 1, 3, _FakeTorch())
+    assert produced == 3
+    assert last.value == 7
+    assert model.calls == []
+    assert cache.length == 5
 
 
 def test_decode_cached_counts_tokens_across_batch_and_zero_steps():
@@ -2403,8 +2413,8 @@ def test_decode_cached_counts_tokens_across_batch_and_zero_steps():
     cache, last, produced = ecc._decode_cached(
         model, cache, _FakeToken(9), 4, 2, 4, _FakeTorch())
     assert produced == 8
-    assert len(model.calls) == 2
-    assert last.value == (9 + 2) % 11
+    assert len(model.calls) == 1
+    assert last.value == (9 + 1) % 11
     calls_before = len(model.calls)
     cache, last, produced = ecc._decode_cached(
         model, cache, _FakeToken(9), 4, 0, 4, _FakeTorch())
@@ -2445,3 +2455,10 @@ def test_crop_past_key_values_supports_new_and_legacy_caches():
     cropped = ecc._crop_past_key_values(legacy, 4)
     assert cropped[0] == ("k", "v")
     assert cropped[1][0].length == 4 and cropped[1][1].length == 4
+
+
+def test_crop_past_key_values_rejects_unsupported_cache_type():
+    import pytest
+
+    with pytest.raises(TypeError, match="unsupported KV cache type"):
+        ecc._crop_past_key_values({"length": 9}, 4)
