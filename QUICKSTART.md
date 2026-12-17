@@ -65,6 +65,8 @@ bash quickstart.sh
 - Container runs as non-root user (`ecocompute`)
 - `ECOCOMPUTE_READONLY=1` adds `--read-only` + tmpfs `/tmp`
 
+**Release pin note (r13):** the published `schema-1.4-r13` tag tree (`98c0ae0`) still carries the r12 image digest and `main` as quickstart's default checkout ref; the uploaded r13 `quickstart.sh` / `run-v7/run.sh` assets came from follow-up commit `ff45355`, which pins the r13 image digest. The tag is not moved. Current `main` defaults `ECOCOMPUTE_REF` to `schema-1.4-r13` and `tools/check_release_pins.py` records r13 as a documented historical exception; future releases must align the tag tree with their pins before assets are published.
+
 ### Method 2: Docker directly
 
 ```bash
@@ -131,7 +133,7 @@ The quickstart script auto-detects which mode to use:
 
 | Mode | When | What it does |
 |---|---|---|
-| **docker** | Docker daemon responds | Pulls the digest-pinned image (`ghcr.io/…/ecocompute-mlcube@sha256:b8b1e857…`; override with `ECOCOMPUTE_IMAGE`), runs with `--gpus all`; nothing installed on host |
+| **docker** | Docker daemon responds | Pulls the digest-pinned image (`ghcr.io/…/ecocompute-mlcube@sha256:7a121484…`; override with `ECOCOMPUTE_IMAGE`), runs with `--gpus all`; nothing installed on host |
 | **native** | No usable Docker (rented GPU instances are themselves containers) | Clones repo, installs into venv, reuses host's CUDA PyTorch; keeps checkout/venv/model cache on data disk |
 
 **Force a mode:**
