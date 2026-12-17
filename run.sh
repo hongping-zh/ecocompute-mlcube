@@ -20,7 +20,7 @@
 # Run with --dry-run to see what would happen without executing anything.
 set -euo pipefail
 
-RELEASE="schema-1.4-r12"
+RELEASE="schema-1.4-r13"
 BASE_URL="https://github.com/hongping-zh/ecocompute-mlcube/releases/download/${RELEASE}"
 # The published quickstart.sh defaults to the moving :latest tag. Pin the
 # container by digest here (r12 image, built from commit b47a367) so

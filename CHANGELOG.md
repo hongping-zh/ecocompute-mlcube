@@ -2,7 +2,7 @@
 
 Release history of the ecocompute-energy MLCube. Tags follow the schema
 version plus a release counter (`schema-1.3-r1` … `schema-1.3-r11`, then
-`schema-1.4-r12`); the in-report `l0_revision` field tracks the L0 sampler
+`schema-1.4-r12`, `schema-1.4-r13`); the in-report `l0_revision` field tracks the L0 sampler
 revision separately (e.g. the r6 release shipped `1.3-r7` L0 fields; the
 r7 tag carries them forward).
 
@@ -10,10 +10,15 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
-## Unreleased (2026-12-16)
+## schema-1.4-r13 (2026-12-17)
 
-Follow-up to the H1–H5 review; release pins stay on `schema-1.4-r12` until the
-next release is cut.
+Patch release over r12 with no schema change: `schema_version` stays
+`ecocompute-energy/1.4` and `schema/energy.schema.json` is byte-identical
+(`094bec15…`). The release closes the measurement-window difference between
+`main` and the published container: the `schema-1.4-r13` image and quickstart
+assets measure decode-only, while r12 and earlier assets remain legacy
+generation-window runs in a separate comparability class. It also collects the
+H1–H5 review fixes, the NVML/pin-matrix follow-ups and M1–M6.
 
 - **Portable `run.sh` (bash 3.2).** The one-liner wrapper no longer uses bash
   4-only syntax (`declare -A`, `${var,,}`, `${var^^}`, here-string): the model
@@ -22,8 +27,8 @@ next release is cut.
 - **Strict 10 Hz achieved-rate floor.** `tools/validate.py` no longer applies a
   5% engineering tolerance to sidecar timestamps: an achieved rate below
   10.0 Hz (e.g. 9.8 Hz behind a declared 10 Hz) violates 4.1.2, matching the
-  protocol. `TECHNICAL.md` records the current-main validator hash next to
-  the unchanged `schema-1.4-r12` release validator hash.
+  protocol. `tools/validate.py` moves from r12's `df5b2d55…` to `e45dc4fb…`;
+  `TECHNICAL.md` records the r13 hash next to the r12 release validator hash.
 - **Schema-checker parity.** Regression tests compare the container's built-in
   schema check (`entrypoint._check_against_schema`) with the standalone
   validator's (`validate._builtin_schema_errors`) on the shipped fixture,
@@ -41,9 +46,10 @@ next release is cut.
   length between iterations) instead of re-running a full prompt prefill inside
   every measured `generate` call. `measurement.window_note` / power-trace
   window notes state the decode-only window. The v1.1.0 anchors and the
-  published r12 assets remain legacy generation-window runs (per-iteration
-  prefill included); 2048-token decode-only runs are a separate comparability
-  class until reference curves are refreshed. `TECHNICAL.md`,
+  r12-and-earlier assets remain legacy generation-window runs (per-iteration
+  prefill included); the `schema-1.4-r13` image and quickstart assets carry
+  the decode-only window, and 2048-token decode-only runs are a separate
+  comparability class until reference curves are refreshed. `TECHNICAL.md`,
   `CONTRIBUTING.md`, `docs/backends.md`, README and QUICKSTART updated
   accordingly.
 - **H3 `gpu_arch` defaults to `auto`.** Calling `entrypoint.py` directly
@@ -79,6 +85,10 @@ next release is cut.
   stack. Non-reference tiers remain honestly `matches_reference_pins: false`
   with `differs_from_reference_pins: ["bitsandbytes 0.46.0 != 0.43.3"]`;
   schema and report fields are unchanged.
+- **Pinned artifact hashes.** `schema/energy.schema.json` stays at `094bec15…`
+  (unchanged from r12); `tools/validate.py` moves to `e45dc4fb…` (full hashes
+  in TECHNICAL.md "Pinned artifacts" and on the release page). Tests: 352
+  total (was 312 at r12).
 
 ## schema-1.4-r12 (2026-12-16)
 

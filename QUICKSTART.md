@@ -45,8 +45,8 @@ Download the script from a tag-pinned, checksummed release, verify checksum, the
 
 ```bash
 # Download
-curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r12/quickstart.sh
-curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r12/SHA256SUMS
+curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r13/quickstart.sh
+curl -fsSLO https://github.com/hongping-zh/ecocompute-mlcube/releases/download/schema-1.4-r13/SHA256SUMS
 
 # Verify
 sha256sum -c SHA256SUMS
@@ -275,7 +275,7 @@ A ROCm build of PyTorch on NVIDIA hardware (the hip-nvcc case) is still measured
 
 | Field | Meaning |
 |---|---|
-| `total_energy_j` | Total joules for the measurement window (decode-only on current `main`: prefill happens once outside the window; the published r12 image still includes per-iteration prefill) |
+| `total_energy_j` | Total joules for the measurement window (decode-only in the r13 image and on current `main`: prefill happens once outside the window; r12 and earlier images include per-iteration prefill) |
 | `tokens` | Total tokens generated (2560 by default: 256 tokens × 10 iterations) |
 | `energy_per_token_mj` | Millijoules per 1000 tokens |
 | `avg_power_watts` | Average power during decode |
@@ -289,7 +289,7 @@ A ROCm build of PyTorch on NVIDIA hardware (the hip-nvcc case) is still measured
 | `software.matches_reference_pins` | Whether versions match the published image pins |
 | `software.differs_from_reference_pins` | Packages that differ from the image pins (the `torch2.7-cu126` tier reports `bitsandbytes 0.46.0 != 0.43.3`) |
 
-**Window note:** current `main` prefills the 2048-token prompt once per arm outside the power sampler and then runs 10 iterations of 256-token KV-cached decode. The v1.1.0 anchors and `schema-1.4-r12` assets are legacy generation-window runs (per-iteration prefill included); they are not directly comparable with decode-only runs (see [TECHNICAL.md](TECHNICAL.md), "Context length and measurement-window comparability").
+**Window note:** the r13 image and current `main` prefill the 2048-token prompt once per arm outside the power sampler and then run 10 iterations of 256-token KV-cached decode. The v1.1.0 anchors and r12-and-earlier assets are legacy generation-window runs (per-iteration prefill included); they are not directly comparable with decode-only runs (see [TECHNICAL.md](TECHNICAL.md), "Context length and measurement-window comparability").
 
 ### What "basis" means
 

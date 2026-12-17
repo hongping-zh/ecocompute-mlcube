@@ -115,6 +115,21 @@ def test_current_facing_copy_does_not_claim_release_immutability():
     assert "tag-pinned" in _read("quickstart.sh")
 
 
+def test_released_docs_put_the_r13_container_on_the_decode_only_window():
+    readme = _read("README.md")
+    quickstart = _read("QUICKSTART.md")
+    technical = _read("TECHNICAL.md")
+    assert "the released `schema-1.4-r13` image and quickstart assets measure decode-only" in readme
+    assert "The r12 and earlier container/quickstart assets still re-prefill every iteration" in readme
+    assert "the r13 image and current `main` prefill the 2048-token prompt once per arm" in quickstart
+    assert "The v1.1.0 anchors and r12-and-earlier assets are legacy generation-window runs" in quickstart
+    assert "The `schema-1.4-r13` container and quickstart assets — and current `main` —" in technical
+    assert "The r12 container and quickstart assets" in technical
+    for name, text in (("README.md", readme), ("QUICKSTART.md", quickstart),
+                       ("TECHNICAL.md", technical)):
+        assert "next release carries" not in text, name
+
+
 def test_run_sh_uses_no_bash4_only_syntax():
     """macOS ships bash 3.2 as /bin/bash; `curl ... | bash` runs run.sh there.
     Associative arrays and case-conversion parameter expansions abort with
