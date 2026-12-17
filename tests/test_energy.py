@@ -394,6 +394,57 @@ def test_prefetch_is_offline_safe():
     assert out is None
 
 
+class _FakeUrlResponse:
+    def __init__(self, payload):
+        self._body = json.dumps(payload).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self._body
+
+
+def _fake_site_estimate(monkeypatch, payload):
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda req, timeout=6.0: _FakeUrlResponse(payload))
+    return ecc.prefetch_prediction(
+        "https://estimator.invalid", 1.1, "blackwell", "NF4", 1)
+
+
+def test_prefetch_warns_that_legacy_site_prediction_is_not_comparable(
+        monkeypatch, capsys):
+    data = _fake_site_estimate(monkeypatch, {
+        "delta_pct": 12.3, "basis": "interpolated",
+        "window_class": "legacy-generation-window"})
+    captured = capsys.readouterr()
+    assert data["window_class"] == "legacy-generation-window"
+    assert "window_class: legacy-generation-window" in captured.out
+    assert "site prediction is legacy generation-window" in captured.err
+    assert "not directly comparable with this container's decode-only" in captured.err
+
+
+def test_prefetch_reports_missing_window_class_as_unknown(monkeypatch, capsys):
+    _fake_site_estimate(monkeypatch, {"delta_pct": 4.0, "basis": "interpolated"})
+    captured = capsys.readouterr()
+    assert "window_class: unknown" in captured.out
+    assert "comparability with this container's decode-only" in captured.err
+
+
+def test_prefetch_same_window_class_prints_no_comparability_warning(
+        monkeypatch, capsys):
+    _fake_site_estimate(monkeypatch, {
+        "delta_pct": 4.0, "basis": "interpolated",
+        "window_class": "decode-only"})
+    captured = capsys.readouterr()
+    assert "window_class: decode-only" in captured.out
+    assert "warning:" not in captured.err
+
+
 # --- power-trace sidecars (schema 1.3) ----------------------------------------
 
 def test_power_trace_flag_flows_into_params():
