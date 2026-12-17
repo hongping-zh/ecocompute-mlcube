@@ -71,7 +71,7 @@ bash quickstart.sh
 mkdir -p out
 docker run --rm --gpus all --user "$(id -u):$(id -g)" \
   -v "$PWD/out:/workspace/outputs" \
-  ghcr.io/hongping-zh/ecocompute-mlcube@sha256:b8b1e8571e59343a9b503fa26ccc1bdd58c4c8d0e19210b6cb0e35724de91f3e \
+  ghcr.io/hongping-zh/ecocompute-mlcube@sha256:7a121484b95a912f5e03bcb298ebeda776dc4b531b7cbe87f448b48dcf49fb7d \
   energy_estimate \
   --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --params_b 1.1 \
   --precision NF4 --gpu_arch auto --output_dir /workspace/outputs --share

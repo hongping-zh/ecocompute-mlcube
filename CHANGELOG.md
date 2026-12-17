@@ -89,6 +89,18 @@ H1–H5 review fixes, the NVML/pin-matrix follow-ups and M1–M6.
   (unchanged from r12); `tools/validate.py` moves to `e45dc4fb…` (full hashes
   in TECHNICAL.md "Pinned artifacts" and on the release page). Tests: 352
   total (was 312 at r12).
+- **Image and pinned assets.** The tag-triggered image build on `98c0ae0`
+  succeeded as-is and published
+  `ghcr.io/hongping-zh/ecocompute-mlcube@sha256:7a121484b95a912f5e03bcb298ebeda776dc4b531b7cbe87f448b48dcf49fb7d`
+  (tag build pushed as `:sha-98c0ae0` and `:0.1.0`; the concurrent
+  main-branch build of the same commit pushes `:latest`, a distinct
+  manifest built with a different provenance label, so pin the digest).
+  This follow-up commit pins the digest in `quickstart.sh`,
+  `run.sh`, README, QUICKSTART, TECHNICAL and `tests/test_packaging.py`;
+  the `schema-1.4-r13` release assets `quickstart.sh` and `run-v7/run.sh`
+  are taken from it (schema, validator and runtime code are unchanged
+  from the tag). `sbom.cdx.json` is regenerated from the unchanged
+  `requirements.lock.txt` (identical bytes to r8/r11/r12 by design).
 
 ## schema-1.4-r12 (2026-12-16)
 

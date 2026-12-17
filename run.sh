@@ -23,9 +23,9 @@ set -euo pipefail
 RELEASE="schema-1.4-r13"
 BASE_URL="https://github.com/hongping-zh/ecocompute-mlcube/releases/download/${RELEASE}"
 # The published quickstart.sh defaults to the moving :latest tag. Pin the
-# container by digest here (r12 image, built from commit b47a367) so
+# container by digest here (r13 image, built from commit 98c0ae0) so
 # the one-liner runs exactly the reviewed image; ECOCOMPUTE_IMAGE still wins.
-IMAGE="${ECOCOMPUTE_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@sha256:b8b1e8571e59343a9b503fa26ccc1bdd58c4c8d0e19210b6cb0e35724de91f3e}"
+IMAGE="${ECOCOMPUTE_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@sha256:7a121484b95a912f5e03bcb298ebeda776dc4b531b7cbe87f448b48dcf49fb7d}"
 
 # ----------------------------------------------------------------- defaults --
 MODEL_SHORT=""
