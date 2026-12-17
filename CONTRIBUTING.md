@@ -179,6 +179,15 @@ incident of 2026-10-28 was caught only after publication):
 - download the assets the way a user would (curl from the release URL) and
   run `bash quickstart.sh --dry-run` — the published bytes, not the working
   tree, must actually run on Linux;
+- before tagging, verify the commit that will carry the tag matches the
+  release pins: `git show <tag>:quickstart.sh` and `git show <tag>:run.sh`
+  must carry the same active image digest as `main`, and quickstart's default
+  `ECOCOMPUTE_REF` must be the tag itself. If the image digest is only known
+  after the tag build, record the follow-up commit that pins it and upload
+  assets from that exact commit, disclosing the provenance in the release
+  notes; never move a published tag (the `schema-1.4-r13` tag tree still
+  carries the r12 digest and `main` ref; its uploaded assets came from
+  follow-up `ff45355`);
 - recompute `SHA256SUMS` / `SHA256SUMS.all` from the published assets, and
   cross-check every line against the tag (a wrong hash that nobody verifies
   survives indefinitely — the schema line in `SHA256SUMS.all` did).
@@ -189,7 +198,12 @@ incident of 2026-10-28 was caught only after publication):
 - run `python3 tools/check_release_pins.py` after bumping the tag: the
   `quickstart.sh` header, `run.sh`, `README.md`, `QUICKSTART.md`,
   `SECURITY.md`, `.zenodo.json` and `TECHNICAL.md` must all name the same
-  release (CI runs it too; in 2026-12 they coexisted as r4/r5/r6/r7).
+  release (CI runs it too; in 2026-12 they coexisted as r4/r5/r6/r7). It
+  also checks that the active image digests in `quickstart.sh` and `run.sh`
+  agree and match every digest prefix in current-facing docs, that
+  quickstart's default `ECOCOMPUTE_REF` equals the release tag, and (when the
+  tag is fetched locally) that the tag tree carries the same pins. Only the
+  published `schema-1.4-r13` tag is a documented historical exception.
 
 ## Project roles and decision process
 

@@ -60,6 +60,20 @@ No release tag, image or Zenodo deposit has been cut for this entry.
   `protocol_version` `ecocompute-protocol/1.2` or later (missing or older fails
   closed; a malformed value is schema-invalid), while legacy v1.1 reports may
   omit the field.
+- **Release pin integrity.** `quickstart.sh` now defaults `ECOCOMPUTE_REF` to
+  `schema-1.4-r13` (matching its digest-pinned image), and its `--help` header
+  and `QUICKSTART.md` name that digest instead of the stale r12 `b8b1e857…`.
+  `tools/check_release_pins.py` now also verifies that the active image digests
+  in `quickstart.sh` and `run.sh` agree, every digest prefix in current-facing
+  docs matches, the quickstart default ref is the release tag, and (when the
+  tag is fetched locally) the tag tree carries the same pins. `run.sh`'s
+  comment no longer claims the published quickstart defaults to `:latest`;
+  both default to the digest-pinned r13 image. The published
+  `schema-1.4-r13` tag tree (`98c0ae0`) is an explicit documented historical
+  exception: it still carries the r12 digest and `main` ref, while follow-up
+  commit `ff45355` pinned the r13 digest and supplied the uploaded release
+  assets; published tags are never moved. `CONTRIBUTING.md` now requires
+  verifying the tag tree and uploading assets from the same recorded commit.
 - **Tests.** Fixtures and examples declare the class; new tests cover missing,
   invalid, decode-only and legacy-generation-window cases in the validator and
   regression tool, plus the container and no-GPU paths.
@@ -153,7 +167,8 @@ H1–H5 review fixes, the NVML/pin-matrix follow-ups and M1–M6.
   `run.sh`, README, QUICKSTART, TECHNICAL and `tests/test_packaging.py`;
   the `schema-1.4-r13` release assets `quickstart.sh` and `run-v7/run.sh`
   are taken from it (schema, validator and runtime code are unchanged
-  from the tag). `sbom.cdx.json` is regenerated from the unchanged
+  from the tag; the published tag tree itself is not moved and still carries
+  the r12 digest and `main` ref — see the Unreleased release-pin note). `sbom.cdx.json` is regenerated from the unchanged
   `requirements.lock.txt` (identical bytes to r8/r11/r12 by design).
 
 ## schema-1.4-r12 (2026-12-16)

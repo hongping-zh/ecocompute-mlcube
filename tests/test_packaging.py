@@ -7,12 +7,15 @@ These checks run on the host in milliseconds instead of after a 20-minute
 image build.
 """
 import hashlib
+import importlib.util
 import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 PREFIX = "ECO" + "COMPUTE"
 DIGEST = "sha256:7a121484b95a912f5e03bcb298ebeda776dc4b531b7cbe87f448b48dcf49fb7d"
+R12_DIGEST = "sha256:b8b1e8571e59343a9b503fa26ccc1bdd58c4c8d0e19210b6cb0e35724de91f3e"
+RELEASE_TAG = "schema-1.4-r13"
 
 
 def _read(rel):
@@ -70,6 +73,8 @@ def test_quickstart_defaults_to_the_pinned_digest_and_reads_batch_size():
     rs = _read("run.sh")
     assert f'{PREFIX}_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@{DIGEST}' in rs
     assert "ecocompute-mlcube:latest" not in rs
+    assert "defaults to the moving :latest tag" not in rs
+    assert "defaults to the r13 image pinned by digest" in rs
     assert f'export {PREFIX}_IMAGE="$IMAGE"' in rs
 
 
@@ -158,3 +163,98 @@ def test_workflows_pin_actions_to_shas_and_restrict_permissions():
                 continue
             assert re.match(r"^[^@]+@[0-9a-f]{40}$", ref), (path.name, ref)
         assert re.search(r"(?m)^permissions:\s*\n\s+contents:\s*read\s*$", text), path.name
+
+
+def _release_pins_module():
+    path = REPO / "tools" / "check_release_pins.py"
+    spec = importlib.util.spec_from_file_location("check_release_pins", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _fake_git(commit, quickstart, run_sh):
+    def runner(root, args):
+        if args[:2] == ["rev-parse", "--verify"]:
+            return 0, commit + "\n", ""
+        if args[0] == "show":
+            name = args[1].split(":", 1)[1]
+            return 0, quickstart if name == "quickstart.sh" else run_sh, ""
+        return 1, "", "unexpected git call"
+
+    return runner
+
+
+def _image_line(digest):
+    return (
+        'IMAGE="${ECOCOMPUTE_IMAGE:-ghcr.io/hongping-zh/ecocompute-mlcube@'
+        + digest + '}"\n')
+
+
+def test_release_pins_cover_active_digest_default_ref_and_doc_prefixes():
+    mod = _release_pins_module()
+    qs = _read("quickstart.sh")
+    assert mod.parse_active_image_digest(qs) == DIGEST
+    assert mod.parse_active_image_digest(_read("run.sh")) == DIGEST
+    assert mod.parse_quickstart_ref(qs) == RELEASE_TAG
+    assert mod.parse_run_release(_read("run.sh")) == RELEASE_TAG
+    # quickstart --help and QUICKSTART's docker row used to show the r12 prefix
+    assert "sha256:7a121484..." in qs
+    assert "sha256:7a121484" in _read("QUICKSTART.md")
+    for name in mod.DIGEST_SCAN_FILES:
+        text = _read(name)
+        for prefix in mod.DIGEST_REF_PATTERN.findall(text):
+            assert DIGEST.split(":", 1)[1].startswith(prefix), (name, prefix)
+    errors, notes, summary = mod.check_release_pins(REPO)
+    assert errors == []
+    assert "schema-1.4-r13" in summary
+    assert notes  # exact local tag note, or the not-fetched skip note
+
+
+def test_release_pin_checker_documents_immutable_r13_tag_exception():
+    mod = _release_pins_module()
+    qs = _image_line(R12_DIGEST) + 'REPO_REF="${ECOCOMPUTE_REF:-main}"\n'
+    rs = 'RELEASE="schema-1.4-r13"\n' + _image_line(R12_DIGEST)
+    errors, notes = mod.check_tag_tree(
+        REPO, "schema-1.4-r13", DIGEST,
+        git_runner=_fake_git(
+            "98c0ae0c70bfedce1beed1bc2750b2f22fef8704", qs, rs))
+    assert errors == []
+    assert any("documented historical exception" in n for n in notes), notes
+    # Moving the published tag is never accepted, even with the old contents.
+    errors, notes = mod.check_tag_tree(
+        REPO, "schema-1.4-r13", DIGEST,
+        git_runner=_fake_git("0" * 40, qs, rs))
+    assert any("must not move" in e for e in errors), errors
+
+
+def test_release_pin_checker_fails_a_future_tag_that_disagrees_with_main():
+    mod = _release_pins_module()
+    stale = "sha256:" + "0" * 64
+    qs = _image_line(stale) + 'REPO_REF="${ECOCOMPUTE_REF:-main}"\n'
+    rs = 'RELEASE="schema-1.4-r14"\n' + _image_line(stale)
+    errors, _ = mod.check_tag_tree(
+        REPO, "schema-1.4-r14", DIGEST,
+        git_runner=_fake_git("1" * 40, qs, rs))
+    assert any("quickstart.sh active digest" in e for e in errors), errors
+    assert any("default ECOCOMPUTE_REF" in e for e in errors), errors
+    assert any("run.sh active digest" in e for e in errors), errors
+
+    good_qs = _image_line(DIGEST) + 'REPO_REF="${ECOCOMPUTE_REF:-schema-1.4-r14}"\n'
+    good_rs = 'RELEASE="schema-1.4-r14"\n' + _image_line(DIGEST)
+    errors, notes = mod.check_tag_tree(
+        REPO, "schema-1.4-r14", DIGEST,
+        git_runner=_fake_git("2" * 40, good_qs, good_rs))
+    assert errors == [] and notes == []
+
+
+def test_release_pin_checker_skips_unfetched_tags():
+    mod = _release_pins_module()
+
+    def no_tag(root, args):
+        return 1, "", "not found"
+
+    errors, notes = mod.check_tag_tree(
+        REPO, "schema-1.4-r14", DIGEST, git_runner=no_tag)
+    assert errors == []
+    assert any("skipped tag-tree check" in n for n in notes), notes
