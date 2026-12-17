@@ -40,8 +40,13 @@
       "properties": {
         "method": {"type": "string"},
         "sample_rate_hz": {"type": "number", "minimum": 0, "description": "ACHIEVED (not requested) NVML sample rate in Hz; may be fractional (the container declares the lower arm's achieved rate). Protocol v1.1 §4.1.2 requires >= 10 Hz; tools/validate.py enforces that floor, while the schema accepts the honest recorded value so a slow host yields a schema-valid, protocol-nonconformant report rather than a mislabelled schema failure."},
-        "window": {"type": "string", "enum": ["generation", "whole-process"], "description": "which slice of the run the reported energy integrates. Protocol v1.1 core (4.4) is the generation window: model load, quantization and warm-up excluded."},
-        "window_note": {"type": "string", "description": "human-readable statement of the window boundary; 4.4.2: the window definition MUST travel with every energy claim"},
+        "window": {"type": "string", "enum": ["generation", "whole-process"], "description": "which slice of the run the reported energy integrates. Protocol v1.1/v1.2 core (4.4) is the generation window: model load, quantization and warm-up excluded."},
+        "window_class": {
+          "type": "string",
+          "enum": ["legacy-generation-window", "decode-only"],
+          "description": "Machine-readable measurement-window class (Protocol v1.2 §4.4). legacy-generation-window: the prompt prefill runs inside every measured iteration and its energy is included (the v1.1.0 anchors and r12-and-earlier container/quickstart assets). decode-only: the prompt is tiled or truncated to context_length and prefilled once per arm outside the sampler, then each iteration decodes from the cached KV prefix (current main, the pinned Colab notebook and schema-1.4-r13). The semantic validator requires every measured report to declare this field; reports without it are unclassified and must not be pooled with decode-only runs. A 2048-token decode-only run forms a separate comparability class from the legacy generation-window anchors."
+        },
+        "window_note": {"type": "string", "description": "human-readable statement of the window boundary; 4.4.2: the window definition MUST travel with every energy claim. The authoritative class is measurement.window_class, never this prose"},
         "tokens_per_run": {"type": "integer", "description": "NEW tokens per SEQUENCE per decode iteration; with batch_size > 1 the run generates tokens_per_run x batch_size tokens per iteration (see tokens_per_run_note and tokens_generated)"},
         "tokens_per_run_note": {"type": "string", "description": "emitted when batch_size > 1: clarifies per-sequence token semantics and that energy_per_token_mj is amortized over the batch total"},
         "iterations": {"type": "integer", "description": "decode iterations within this run; NOT a count of independent trials"},

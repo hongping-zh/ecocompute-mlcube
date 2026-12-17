@@ -10,6 +10,41 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
+## Unreleased (2026-12-17) — Protocol v1.2 site edition: machine-readable window class
+
+Additive change on `main` after r13; `schema_version` stays `ecocompute-energy/1.4`.
+No release tag, image or Zenodo deposit has been cut for this entry.
+
+- **Machine-readable window class.** `schema/energy.schema.json` adds the
+  optional `measurement.window_class` enum (`legacy-generation-window` /
+  `decode-only`; Protocol v1.2 §4.4). The validator requires the field for
+  every measured report: missing fails closed as a protocol violation, and a
+  value outside the enum is schema-invalid; `measurement.window_note` prose can
+  never substitute for it.
+- **Container writes the class.** Measured runs declare `decode-only`. The
+  no-GPU reference path declares `legacy-generation-window`,
+  `reference_estimate()` returns that class, and `measurement.window_note`
+  says explicitly that the values come from the legacy generation-window
+  curves. The released `schema-1.4-r13` image and assets predate the field and
+  carry only the prose decode-only note.
+- **Regression tool refuses cross-class grading.** `tools/check_regression.py`
+  grades only reports declaring `legacy-generation-window` with
+  `window: "generation"`; `decode-only` or unclassified reports are skipped
+  with exit code 2 instead of being compared against anchors fitted under
+  another window.
+- **Strict 10 Hz unchanged.** The achieved-rate floor remains strict: a
+  sidecar at 9.98 Hz behind a declared 10 Hz is reported as nonconformant
+  (§4.1.2). That is the protocol's intended verdict, not a tolerance to relax.
+- **Protocol v1.2 (site edition).** The normative text is published at
+  quantenergy.tech (decode-only default, required `window_class`); the archived
+  Protocol v1.1 (Zenodo `10.5281/zenodo.22958675`) remains the historical
+  reference for legacy generation-window reports. The site-edition v1.2 has
+  no Zenodo DOI yet, and the latest archived software record remains r11
+  (`10.5281/zenodo.25240683`).
+- **Tests.** Fixtures and examples declare the class; new tests cover missing,
+  invalid, decode-only and legacy-generation-window cases in the validator and
+  regression tool, plus the container and no-GPU paths.
+
 ## schema-1.4-r13 (2026-12-17)
 
 Patch release over r12 with no schema change: `schema_version` stays

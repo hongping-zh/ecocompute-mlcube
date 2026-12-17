@@ -41,12 +41,13 @@ def test_real_retest_report_is_schema_valid_but_not_conformant():
     assert verdict == "schema-valid"
     joined = "\n".join(viol)
     for frag in ("thermal block missing", "window not stated",
+                 "window_class not stated for a measured report",
                  "decoding strategy not recorded",
                  "no verifiable L0 measure-window sidecar for role 'primary'",
                  "no verifiable L0 measure-window sidecar for role "
                  "'fp16_baseline'"):
         assert frag in joined, joined
-    assert len(viol) == 5, joined
+    assert len(viol) == 6, joined
 
 
 def test_conformant_fixture_passes_core():
@@ -199,6 +200,26 @@ def test_arm_order_recorded_or_disclosed():
     d["thermal"]["note"] = keep_note + " Arms ran back to back; deviation from 4.6.2 disclosed here."
     verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
     assert verdict == "protocol-conformant", viol
+
+
+def test_measured_report_requires_a_machine_readable_window_class():
+    """Protocol v1.2 §4.4: a measured report MUST declare its window class in
+    measurement.window_class. Prose alone (window_note) cannot classify it."""
+    d = load("conformant-v1.1.json")
+    del d["measurement"]["window_class"]
+    verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("window_class not stated" in v for v in viol), viol
+
+    d = load("conformant-v1.1.json")
+    d["measurement"]["window_class"] = "decode-only"
+    verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "protocol-conformant", viol
+
+    d = load("conformant-v1.1.json")
+    d["measurement"]["window_class"] = "roughly-generation"
+    verdict, viol, _ = validate.validate_report(d, SCHEMA, "v1.1-core")
+    assert verdict == "schema-invalid", viol
 
 
 def test_measured_report_requires_nvml_method():

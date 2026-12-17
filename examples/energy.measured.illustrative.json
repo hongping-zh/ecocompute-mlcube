@@ -24,6 +24,7 @@
     "method": "NVML on-device power sampling",
     "sample_rate_hz": 10,
     "window": "generation",
+    "window_class": "legacy-generation-window",
     "window_note": "reported energy integrates the power sampler over the generation loop only - model load, quantization and warm-up excluded (protocol v1.1 4.4); idle power is not subtracted",
     "tokens_per_run": 256,
     "iterations": 10,

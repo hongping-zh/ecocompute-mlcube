@@ -1079,6 +1079,8 @@ def _report(basis="measured", source="direct-nvml", de=137.9, bnb="0.45.5"):
     return {
         "system_under_test": {"gpu": "NVIDIA GeForce RTX 4090", "gpu_arch": "ada"},
         "workload": {"params_b": 1.1, "precision": "INT8"},
+        "measurement": {"window": "generation",
+                        "window_class": "legacy-generation-window"},
         "measurement_source": source,
         "results": {"vs_fp16_energy_pct": de, "basis": basis},
         "software": {"packages": {"bitsandbytes": bnb, "torch": "2.13.0"}},
@@ -1119,6 +1121,28 @@ def test_regression_check_treats_an_unknown_fit_stack_as_cross_stack(tmp_path):
     no_stack = json.loads(json.dumps(CURVES))
     del no_stack["curves"]["ada"]["INT8"]["stack"]
     assert _run_check(tmp_path, _report(), curves=no_stack) == 2
+
+
+def test_regression_check_skips_a_decode_only_report(tmp_path, capsys):
+    """The published curves are fitted to legacy generation-window anchors.
+    A decode-only measurement is a separate comparability class: comparing it
+    to the legacy curve would mix windows and grade the wrong thing."""
+    report = _report()
+    report["measurement"] = {"window": "generation",
+                             "window_class": "decode-only"}
+    assert _run_check(tmp_path, report) == 2
+    out = capsys.readouterr().out
+    assert "decode-only" in out and "legacy generation-window" in out
+
+
+def test_regression_check_skips_a_report_without_a_window_class(tmp_path, capsys):
+    """Fail closed: the class must be declared in machine-readable form, never
+    inferred from window_note prose (old reports without the field are skipped)."""
+    report = _report()
+    del report["measurement"]["window_class"]
+    assert _run_check(tmp_path, report) == 2
+    out = capsys.readouterr().out
+    assert "window_class" in out and "fails" in out
 
 
 def test_regression_check_refuses_to_grade_a_derived_report(tmp_path):
@@ -1380,6 +1404,8 @@ def test_measured_report_reaches_protocol_conformant(monkeypatch):
     # the three #29 records are present on the CLI-generated report
     assert report["workload"]["decoding"] == "greedy"
     assert report["measurement"]["window"] == "generation"
+    assert report["measurement"]["window_class"] == "decode-only"
+    assert "prefilled once per arm" in report["measurement"]["window_note"]
     assert report["thermal"]["arm_order"] == "randomized"
     assert report["thermal"]["cooldown_s"] > 0
     # ... and the full report clears every v1.1-core MUST
@@ -1405,11 +1431,23 @@ def test_illustrative_example_is_conformant_except_for_its_source():
 def test_dry_run_records_the_workload_facts_but_not_an_arm_order(tmp_path):
     """The no-GPU path records the workload facts that are true of the
     protocol it estimates (greedy decoding, generation window) but does NOT
-    record an arm order: no arms ran, and the validator flags exactly that."""
+    record an arm order: no arms ran, and the validator flags exactly that.
+    Its reference values come from the legacy generation-window curves, and
+    the report says so in the machine-readable window_class and in the note."""
     report = run_cli(tmp_path, "--gpu_arch", "blackwell", "--params_b", "3")
     assert report["workload"]["decoding"] == "greedy"
     assert report["measurement"]["window"] == "generation"
+    assert report["measurement"]["window_class"] == "legacy-generation-window"
+    assert "legacy" in report["measurement"]["window_note"].lower()
+    assert "decode-only" in report["measurement"]["window_note"].lower()
     assert "arm_order" not in report["thermal"]
+
+
+def test_reference_estimate_declares_the_legacy_generation_window_class():
+    ref = ecc.reference_estimate(3.0, "ada", "NF4")
+    assert ref["window_class"] == "legacy-generation-window"
+    # the AMD path has no reference at all and must not invent a class
+    assert ecc.reference_estimate(1.1, "amd-rocm", "NF4") is None
 
 
 def test_build_thermal_block_amd_fallback():
@@ -1423,6 +1461,7 @@ def test_build_thermal_block_amd_fallback():
     report = ecc.build_report(params, measured=None, ref=ref,
                               amd_gpu="AMD Radeon RX 7900 XTX")
     jsonschema.validate(report, SCHEMA)
+    assert report["measurement"]["window_class"] == "legacy-generation-window"
     thermal = report["thermal"]
     assert thermal["basis"] == "unavailable"
     assert thermal["temperature_start_c"] is None

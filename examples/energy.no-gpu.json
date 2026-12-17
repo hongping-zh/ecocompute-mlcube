@@ -22,6 +22,7 @@
   "measurement": {
     "method": "reference estimate from published dataset (no on-device measurement)",
     "sample_rate_hz": 10,
+    "window_class": "legacy-generation-window",
     "tokens_per_run": 256,
     "iterations": 10
   },

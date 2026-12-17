@@ -232,8 +232,12 @@ measure **decode-only**: the prompt is tiled or truncated to `context_length`
 (2048 by default, clamped to the model's maximum positions) and prefilled once
 per arm *outside* the power-sampler window, then each measured iteration
 decodes 256 tokens from the cached KV prefix with the cache rewound to the
-prompt length. Both arms of a run use the same window, and
-`measurement.window_note` records which window produced the report.
+prompt length. Both arms of a run use the same window.
+`measurement.window_note` describes the window, and on current `main` the
+machine-readable `measurement.window_class` is `decode-only` or
+`legacy-generation-window` (Protocol v1.2 §4.4); the validator requires the
+field for a measured report. The released `schema-1.4-r13` container predates
+the field and states decode-only in `window_note` only.
 
 A 2048-token decode-only run is therefore **not directly comparable** with the
 v1.1.0 legacy anchors either: both the prompt length and the measurement
@@ -243,10 +247,10 @@ treating any ΔE% as a drop-in replacement for the v1.1.0 numbers.
 **Core submission** (2048-token decode-only protocol class):
 - `context_length = 2048`
 - `engine` absent or `engine.name = transformers`
-- decode-only window with a once-per-arm prefill (see `measurement.window_note`)
+- decode-only window with a once-per-arm prefill (`measurement.window_class: "decode-only"`; see `measurement.window_note`)
 
 **Exploratory / separate comparability class:**
-- `context_length ≠ 2048`, **or** `engine.name` other than `transformers` (schema 1.3-r6), **or** a legacy generation-window report (including the v1.1.0 anchors and r12-and-earlier container runs, which re-prefilled in every iteration; the r13 container measures decode-only)
+- `context_length ≠ 2048`, **or** `engine.name` other than `transformers` (schema 1.3-r6), **or** a legacy generation-window report (`measurement.window_class: "legacy-generation-window"`; including the v1.1.0 anchors and r12-and-earlier container runs, which re-prefilled in every iteration; the r13 container measures decode-only but predates the class field)
 - Not directly comparable with the v1.1.0 anchors or with 2048-token decode-only runs; plotted and analyzed separately. Cross-engine runs pair against their own engine-internal FP16 baseline (see [docs/backends.md](docs/backends.md), A3).
 
 See [quantenergy.tech/contribute/](https://quantenergy.tech/contribute/#comparability) for details.
@@ -273,7 +277,7 @@ print('schema-valid')
 
 Schema validation checks **structure**. It cannot check cross-field semantics ("an NF4 report must carry a same-session FP16 baseline", "`basis: measured` requires `direct-nvml` and vice versa", "the thermal block must be present and honest").
 
-Those are Protocol v1.1 MUSTs, checked by the semantic validator:
+Those are Protocol v1.1 MUSTs — plus the Protocol v1.2 §4.4 window-class MUST for measured reports — checked by the semantic validator:
 
 ```bash
 python3 tools/validate.py ecocompute-out/energy.json
@@ -286,7 +290,7 @@ python3 entrypoint.py validate ecocompute-out/energy.json --profile v1.1-core
 | Verdict | Meaning |
 |---|---|
 | `schema-valid` | Structure passes `energy.schema.json` — and nothing more |
-| `protocol-conformant` | Schema-valid **plus** every Protocol v1.1 MUST (v1.1-core profile) |
+| `protocol-conformant` | Schema-valid **plus** every Protocol v1.1 MUST and the Protocol v1.2 window-class MUST (v1.1-core profile) |
 | `dataset-eligible` | Protocol-conformant plus reportability extras (every declared power-trace sidecar present next to the report, its sha256 and declared byte count recomputed on disk, a complete full-L0 `measure_window` sidecar for each required arm, achieved sample rate, `basis: measured`, reference transformers engine); replication counts and review stay dataset-level |
 
 **The certificate boundary:** `protocol-conformant` is open only to a measured report. `results.basis: "measured"` and `measurement_source: "direct-nvml"` require each other (§4.1.4), and a dataset-derived fallback — honest and schema-valid as it is — is never protocol-conformant. The checks that protect field-level claims (the 4.2 same-session baseline and the 4.7.7 headline chain) key off a measured provenance claim or the fields the report actually carries, never the self-declared `basis` label alone, so relabelling `basis` to `interpolated` cannot switch arithmetic off.
@@ -299,6 +303,10 @@ The r12 release (tag 1.4-r12) collects the post-r11 `main` work and the r12 tigh
 
 ### Schema 1.4-r13 (2026-12-17)
 Patch release over r12 (tag `schema-1.4-r13`): **no schema change** — `schema_version` stays `ecocompute-energy/1.4` and `schema/energy.schema.json` is byte-identical to r12 (`094bec15…`). **Measurement window:** the published image and quickstart assets move to the decode-only window — the prompt is tiled or truncated to `context_length` (2048 default) and prefilled once per arm outside the power-sampler window; each measured iteration decodes 256 tokens from a cached KV prefix rewound to the prompt length. The r12 and earlier containers/assets remain legacy generation-window runs (per-iteration prefill inside the window) and are a separate comparability class. **Container:** `--gpu_arch` defaults to `auto` when omitted; the NVML active-device handle prefers torch's logical `cuda:0` UUID over NVML index 0 (issue #52 follow-up); native setup selects a documented pin-matrix tier (`cu13-reference` or `torch2.7-cu126`, bitsandbytes 0.46.0) and flags non-reference stacks in `software.differs_from_reference_pins`; timestamps use `datetime.now(timezone.utc)`. **Validator:** the 4.1.2 achieved-rate floor is strict — sidecar timestamps implying less than 10.0 Hz are flagged without the r12 5% tolerance; the stdlib schema checker is covered by parity tests against the entrypoint's copy on the shipped fixture and keyword mutants. **Packaging/CI:** `run.sh` is bash 3.2-portable (no associative arrays or case-conversion expansions); `quickstart.sh` updates an existing checkout in place; external GitHub Actions are pinned by commit SHA and workflows declare read-only top-level permissions.
+
+### Post-r13 `main` (unreleased): machine-readable window class
+
+The first change after r13 keeps `schema_version` at `ecocompute-energy/1.4` and is additive: `measurement.window_class` is a string enum, `legacy-generation-window` or `decode-only` (Protocol v1.2 §4.4). **Container:** measured runs write `decode-only`; the no-GPU reference path writes `legacy-generation-window`, and both `reference_estimate()` and `measurement.window_note` say explicitly that the values come from the legacy generation-window curves. **Validator:** a measured report that omits `window_class` is schema-valid but not protocol-conformant; a value outside the enum is schema-invalid. The class cannot be inferred from `window_note`. **Regression tool:** `tools/check_regression.py` grades only reports declaring `legacy-generation-window` and `window: "generation"`; a `decode-only` or unclassified report is skipped with exit code 2 rather than compared against anchors fitted under another window. The released `schema-1.4-r13` image/release assets predate the field (their measured reports carry only the prose note). Protocol v1.2 is published as a site edition at quantenergy.tech and is not yet archived on Zenodo; no new release tag or image has been cut for this change.
 
 **Exit codes** (CI-friendly):
 - `0` — conformant/eligible
@@ -316,6 +324,7 @@ Patch release over r12 (tag `schema-1.4-r13`): **no schema change** — `schema_
 - Achieved rate ≥ 10 Hz (§4.1.2), judged strictly from the sidecar timestamps (no tolerance)
 - 256 tokens / 10 iterations / greedy decoding (§4.3.2)
 - Measurement window stated with the prompt prefill outside it in the r13 container and on current `main` (decode-only window in `measurement.window_note`; §4.4.1)
+- Machine-readable window class for measured reports (Protocol v1.2 §4.4): `measurement.window_class` must be `decode-only` or `legacy-generation-window`; a missing class is a protocol violation (fails closed), an unknown value is schema-invalid, and prose in `window_note` is never a substitute
 - FP16-baseline rule covers every non-FP16 precision, keyed off a measured provenance claim or direct-nvml source so relabelling `basis` cannot switch it off (§4.2.1)
 - Headline chain `total_energy_joules = energy_per_token_mj × tokens_generated / 1000` whenever those fields are present, whatever the basis label; a measured report must carry all three (§4.7.7)
 - Measured thermal blocks need warm-up + cooldown + start/end/peak temperatures with the steady temperature excused only by the honest `steady_state_reached: false` (§4.6.1/4.6.4)
@@ -330,9 +339,9 @@ Patch release over r12 (tag `schema-1.4-r13`): **no schema change** — `schema_
 
 **Provenance container identity (optional).** `provenance.code_commit` and `provenance.image` record the commit and image reference the producing container was built from, injected as Docker build args (`ECOMPUTE_CODE_COMMIT` / `ECOMPUTE_IMAGE_REF` → ENV, read by the entrypoint). A bare local run records `"unavailable"` honestly. These fields are **traceability, not endorsement**: whoever runs the build stamps the values, anyone can rebuild an image with arbitrary strings, and the validator (clause 5.4) checks only their shape — a non-empty string, never the truth. Schema-wise they are optional typed properties of the provenance object.
 
-**Pinned artifacts** (sha256 over the LF-normalized committed repository bytes, not a CRLF working-tree checkout; schema and validator are the schema 1.4-r13 release artifacts; the image is built by CI from the release tag and its digest is pinned in the follow-up release commit):
-- Report schema SHA-256: `094bec1555f559ada7979bc0a47b0752388f74a237876d4156d0f07f632c7d0f` (unchanged from r12)
-- `tools/validate.py` SHA-256: `e45dc4fb27cac67dfc268571835d6893c25547f326f46818c193befc78955eac` (moves from r12's `df5b2d557a2627f53b55914a51c6433ed473d5f5e4b0356658bf74dfef89a59e`; strict 10 Hz floor)
+**Pinned artifacts** (sha256 over the LF-normalized committed repository bytes, not a CRLF working-tree checkout; the schema and validator hashes below are current `main` after the additive post-r13 `measurement.window_class` change, which has no release tag yet; the released `schema-1.4-r13` artifacts remain schema `094bec15…` / validator `e45dc4fb…`; the image is built by CI from the release tag and its digest is pinned in the follow-up release commit):
+- Report schema SHA-256: `86a9a109aaf25845c8e862583c5e536e42eea1146a70edbd2912b2fe3f31e9bf` (additive `measurement.window_class` enum; r13 release: `094bec15…`, unchanged from r12)
+- `tools/validate.py` SHA-256: `5c468fe2081d4971a4fccfeeae333fbdb6d74645298a4231c93ccbb0de6b9257` (requires `measurement.window_class` for measured reports; r13 release: `e45dc4fb…`, strict 10 Hz floor retained)
 - Container image: `ghcr.io/hongping-zh/ecocompute-mlcube@sha256:7a121484b95a912f5e03bcb298ebeda776dc4b531b7cbe87f448b48dcf49fb7d` (built by CI from the `schema-1.4-r13` release commit `98c0ae0`; the tag build pushed `:sha-98c0ae0` and `:0.1.0`, and the main-branch build of the same commit pushes `:latest`; pinned in this follow-up commit; r12 image: `ghcr.io/hongping-zh/ecocompute-mlcube@sha256:b8b1e8571e59343a9b503fa26ccc1bdd58c4c8d0e19210b6cb0e35724de91f3e`, built from `b47a367`)
 
 The schema hash changed additively since r7: the two optional #55 `results` fields, then the r9 additions — `thermal.cooldown_converged` (the 4.6.2 honest timeout record) and the optional `provenance.dataset_doi` / `provenance.reference_values_doi` DOIs. The r12 release moved the hash to `094bec15…`: `schema_version` gains `ecocompute-energy/1.4` (the conditional rules accept 1.3 and 1.4), and the `sample_rate_hz` widening from integer to fractional number — present on `main` after r11 without a version bump — is now a released 1.4 change. The validator, not the schema, enforces the 10 Hz floor, so a slow host yields an honest, schema-valid, protocol-nonconformant report rather than a mislabelled schema failure. 1.3 reports remain valid. The validator hash history: r8 shipped the two-arm 4.7.7 fix; r9 adds the 4.7.7 headline-chain and 4.1.2 achieved-sample-rate checks (issue #52, see CHANGELOG); r10 adds the 4.6.2 cooldown-record checks (primary and baseline arm), the positive-headline requirement on measured reports, and the seed-note requirement for randomized arms; r11 accepts an explicit `cooldown_converged: null` with `cooldown_s: 0` and a note that discloses the missing cooldown, and flags a null with a positive wait; r12 adds the built-in stdlib schema checker (so the validator runs without `jsonschema`, as in the production image), closes the basis-relabel bypass (measured provenance is two-way, conformance requires a measured report, and the 4.2/4.7.7 checks key off a measured claim or the fields present), requires full-L0 measure-window sidecar targets per required arm when a `power_trace` block is present (§4.7.2), recomputes sidecar sha256 and declared byte count on disk and requires the same L0 targets at `dataset-eligible`, and grades §4.7.9 power/throughput consistency, §4.6.5 thermal-peak sanity, §4.3.2 `engine.model_format` against `workload.precision`, and §4.5.5 quality-block arithmetic. r13 (schema unchanged) removes the r12 5% achieved-rate tolerance so the 4.1.2 10 Hz floor is strict, and adds parity tests locking the stdlib schema checker to the entrypoint copy. The `schema-1.3-r11` release's `SHA256SUMS` / `SHA256SUMS.all` pin the r11 release schema (`8546a969…`, unchanged from r10) and the r11 release validator (`cf4110ae…`), alongside that release's `quickstart.sh`; those r11 assets predate the post-r11 fixes above. The r12 release's `SHA256SUMS.all` pins the r12 schema (`094bec15…`) and r12 validator (`df5b2d55…`) alongside that release's `quickstart.sh` (`SHA256SUMS` covers `quickstart.sh`). The `schema-1.4-r13` release's `SHA256SUMS.all` pins the unchanged schema (`094bec15…`) and the r13 validator (`e45dc4fb…`, strict 10 Hz floor) alongside that release's `quickstart.sh`.

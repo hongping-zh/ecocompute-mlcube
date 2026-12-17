@@ -27,6 +27,7 @@
   "iterations": 10,
   "warmup": 2,
   "window": "generation",
+  "window_class": "legacy-generation-window",
   "iterations_note": "Decode iterations within one run, not independent trials: a single report is n=1 however high this is."
  },
  "software": {

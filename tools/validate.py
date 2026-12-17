@@ -566,6 +566,22 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
         v.append(Violation(
             "4.1", f"measurement.window is {win!r}; protocol core is the "
             "generation window (model load, quantization and warm-up excluded)"))
+    # Protocol v1.2 §4.4: a measured report MUST declare which window class it
+    # belongs to in a machine-readable field. A missing class fails closed; it
+    # must never be inferred from the free-text window_note.
+    wclass = m.get("window_class")
+    if measured_claim and wclass is None:
+        v.append(Violation(
+            "4.4", "measurement.window_class not stated for a measured report",
+            "declare measurement.window_class: decode-only (prompt prefilled "
+            "once per arm outside the sampler; the v1.2 protocol default) or "
+            "legacy-generation-window (per-iteration prompt prefill inside the "
+            "window). The class cannot be inferred from window_note"))
+    elif wclass is not None and wclass not in (
+            "decode-only", "legacy-generation-window"):
+        v.append(Violation(
+            "4.4", f"measurement.window_class is {wclass!r}; expected "
+            "decode-only or legacy-generation-window"))
 
     # --- 4.5 Report contents ---
     pkgs = sw.get("packages", {}) or {}

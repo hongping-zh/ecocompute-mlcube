@@ -378,6 +378,10 @@ def reference_estimate(params_b, arch, precision, card=None):
         "fp16_energy_per_token_mj": round(fp16_mj, 2),
         "vs_fp16_energy_pct": round(delta, 1),
         "basis": basis,
+        # The published reference curves are fitted to legacy generation-window
+        # anchors (per-iteration prompt prefill inside the window); say so in
+        # the machine-readable field rather than only in prose.
+        "window_class": "legacy-generation-window",
     }
 
 
@@ -1575,6 +1579,25 @@ def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
                  amd_gpu=None, fp16_error=None):
     arch = norm_arch(p["gpu_arch"])
     scenario = "SingleStream" if int(p["batch_size"]) == 1 else "Offline"
+    window_class = ("decode-only" if measured
+                    else "legacy-generation-window")
+    if measured:
+        window_note = (
+            "decode-only window: the prompt is prefilled once per arm "
+            "before the sampler starts and each measured iteration decodes "
+            "from that cached KV prefix - prefill, model load, quantization "
+            "and warm-up excluded (protocol v1.2 4.4); idle power is not "
+            "subtracted"
+        )
+    else:
+        window_note = (
+            "legacy generation-window reference: the value is read from the "
+            "published v1.1.0 anchors and reference curves, which re-prefilled "
+            "the prompt inside every measured iteration and included that "
+            "prefill energy (protocol v1.1 4.4; legacy generation-window class, "
+            "a separate comparability class from decode-only measurements, "
+            "protocol v1.2 4.4); no on-device measurement"
+        )
     report = {
         "schema_version": SCHEMA_VERSION,
         "benchmark": "ecocompute-energy-methodology",
@@ -1616,13 +1639,8 @@ def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
             "sample_rate_hz": _report_sample_rate_hz(p, measured, fp16_measured),
             # 4.4: the window definition MUST travel with every energy claim.
             "window": "generation",
-            "window_note": (
-                "decode-only window: the prompt is prefilled once per arm "
-                "before the sampler starts and each measured iteration decodes "
-                "from that cached KV prefix - prefill, model load, quantization "
-                "and warm-up excluded (protocol v1.1 4.4); idle power is not "
-                "subtracted"
-            ),
+            "window_class": window_class,
+            "window_note": window_note,
             "tokens_per_run": int(p.get("tokens", 256)),
             "iterations": int(p.get("iterations", 10)),
             "warmup": int(p.get("warmup", 2)),
@@ -2092,7 +2110,8 @@ def run(args):
             print(f"[ecocompute-mlcube] no reference for arch={arch} precision={p['precision']}",
                   file=sys.stderr)
             ref = {"energy_per_token_mj": None, "fp16_energy_per_token_mj": None,
-                   "vs_fp16_energy_pct": None, "basis": "unavailable"}
+                   "vs_fp16_energy_pct": None, "basis": "unavailable",
+                   "window_class": "legacy-generation-window"}
 
     report = build_report(p, measured, ref, fp16_measured,
                           measure_error=measure_error, amd_gpu=amd_gpu,

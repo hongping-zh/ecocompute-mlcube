@@ -22,6 +22,15 @@ It deliberately refuses to grade anything that is not a real local
 measurement -- an interpolated report is *derived from* the curve, so
 comparing it with the curve is circular and would always pass.
 
+The published curves are fitted to legacy generation-window anchors, so it
+grades ONLY reports that declare measurement.window_class ==
+"legacy-generation-window". A decode-only report (the current default since
+schema-1.4-r13: prompt prefilled once per arm outside the sampler) is a
+different comparability class and is skipped rather than compared against
+anchors fitted under another window. A report with no window_class is also
+skipped (fail closed) -- the class must be declared, never inferred from
+window_note prose.
+
 Usage:
     python tools/check_regression.py ecocompute-out/energy.json
     python tools/check_regression.py report.json --k 2 --curves ./curves.json
@@ -30,7 +39,8 @@ Exit codes:
     0  within the band (same-stack magnitude check)
     1  outside the band, or the direction of the effect flips (cross-stack)
     2  cannot grade (not a measurement, no curve for this arch/precision,
-       cross-stack or unknown-stack magnitude)
+       window class is decode-only or missing, cross-stack or unknown-stack
+       magnitude)
 """
 import argparse
 import json
@@ -69,6 +79,25 @@ def main(argv=None):
         rep = json.load(f)
 
     res = rep.get("results", {})
+    measurement = rep.get("measurement") or {}
+    window_class = measurement.get("window_class")
+    if window_class == "decode-only":
+        print("SKIP: measurement.window_class=decode-only -- the published curves are\n"
+              "      fitted to legacy generation-window anchors (per-iteration prompt\n"
+              "      prefill inside the window). Decode-only is a separate comparability\n"
+              "      class; comparing the two would mix windows, not test the build.")
+        return 2
+    if window_class != "legacy-generation-window":
+        print("SKIP: measurement.window_class=%r -- only legacy-generation-window reports\n"
+              "      can be graded against the published curves. A missing class fails\n"
+              "      closed: the window class must be declared, not inferred from prose."
+              % (window_class,))
+        return 2
+    if measurement.get("window") != "generation":
+        print("SKIP: measurement.window=%r -- the published curves grade the generation\n"
+              "      window only." % (measurement.get("window"),))
+        return 2
+
     basis = res.get("basis")
     source = rep.get("measurement_source", "")
     if basis != "measured" or not source.startswith("direct-nvml"):
