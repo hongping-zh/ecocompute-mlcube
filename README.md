@@ -15,7 +15,7 @@
 [![HuggingFace](https://img.shields.io/badge/%F0%9F%A4%97%20HuggingFace-Dataset-yellow)](https://huggingface.co/datasets/hongpingzhang/ecocompute-energy-efficiency)
 
 **Proof, not promises:**
-✅ [2 external contributors · 4 runs — external observations on RTX 3050 Ti and V100S](#acknowledgments) ·
+✅ [3 external contributors · 7 runs — external observations on RTX 3050 Ti, V100S and A800, including the first decode-only-layer replication](#acknowledgments) ·
 ✅ [Listed in the GSF awesome-green-software curated list (AI — Energy)](https://github.com/Green-Software-Foundation/awesome-green-software) ·
 ✅ [Findings reflected in the Hugging Face Optimum docs](https://huggingface.co/docs/optimum/concept_guides/quantization) (based on dataset v1.1.0) ·
 ✅ [Schema lineage from the public MLCommons discussion (#2558)](https://github.com/mlcommons/inference/issues/2558)
@@ -190,6 +190,7 @@ Ask **Watt** — a WorkBuddy expert built on the same measured dataset this cont
 
 - **@gkgo** — first community replication submission (external observation, 2026-08): TinyLlama-1.1B NF4 on RTX 3050 Ti Laptop. [Submission →](https://github.com/hongping-zh/ecocompute-mlcube/issues/15)
 - **@OliverYanghoo** — first Volta-generation community runs (external observations, 2026-11): three protocol-conformant measurements on Tesla V100S-PCIE-32GB — TinyLlama-1.1B ([#42](https://github.com/hongping-zh/ecocompute-mlcube/issues/42)), Qwen2.5-3B ([#43](https://github.com/hongping-zh/ecocompute-mlcube/issues/43)), Qwen2.5-7B ([#44](https://github.com/hongping-zh/ecocompute-mlcube/issues/44)) — plus the V100S card-name regex bug report behind the `gpu_arch auto` fix. Acknowledgment-only listing, at his request.
+- **@bochencs** — first decode-only-layer replication and first community runs on an NVIDIA A800-SXM4-80GB (external observations, 2026-12): three `protocol-conformant`, `dataset-eligible` `schema-1.4-r14` trials of Qwen2.5-3B NF4 vs FP16 in the decode-only window (`ecocompute-protocol/1.2`), paired −12.6 / −14.2 / −12.0% (mean −12.9%, SD 1.15 pp); native `torch2.7-cu126` tier with bitsandbytes 0.46.0 against the reference pin 0.43.3 (`matches_reference_pins: false`, disclosed), full bundle with power-trace sidecars archived under [quant-energy/data/replications](https://github.com/hongping-zh/quant-energy/tree/main/data/replications/2026-12-18-bochencs-a800-qwen25-3b-nf4-r14), plus the diagnosis of the CUDA-context idle-reference caveat (§4.6.2). [Submission →](https://github.com/hongping-zh/ecocompute-mlcube/issues/52#issuecomment-7838556412)
 - **@amarjithkumar2007-wq** — AMD GPU (ROCm) detection and fallback (PR #20); context_length applied in measurement path (PR #22); mock-tested ROCm power/temperature telemetry sampler (PR #31) — now co-author on the container's software record.
 - **@yesheng-oss** — backend contribution guide (PR #21): documents how to add llama.cpp, vLLM, or TensorRT-LLM.
 
