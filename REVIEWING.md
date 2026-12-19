@@ -33,16 +33,16 @@ SHA-pinned CI actions, pin-matrix selection, mock ROCm telemetry).
 
 | test module | tests | focus |
 |---|---:|---|
-| `tests/test_energy.py` | 150 | CLI, report shape, window/thermal/quality semantics, no-GPU honesty |
+| `tests/test_energy.py` | 173 | CLI, report shape, window/thermal/quality semantics, no-GPU honesty |
 | `tests/test_validate.py` | 99 | validator MUST rules, L0 re-computation, profiles, exit codes |
 | `tests/test_fake_adapter.py` | 17 | engine-adapter interface with the CI fake engine |
 | `tests/test_rocm_telemetry.py` | 16 | mock-tested `rocm-smi` power/temperature parsing (not wired into measurement) |
 | `tests/test_packaging.py` | 15 | release pins, tag tree, workflow SHA pins, doc/command consistency |
 | `tests/test_doctor_demo.py` | 9 | `tools/doctor.py` and `tools/demo.py` |
 | `tests/test_pin_matrix.py` | 7 | `pin_matrix.json` tier selection |
-| `tests/test_reference_sync.py` | 5 | no-GPU reference values stay in sync with the published dataset |
-| `tests/test_report_decomposition.py` | 4 | integrator / report decomposition |
-| `tests/test_schema_parity.py` | 4 | stdlib schema checker ↔ `jsonschema` parity |
+| `tests/test_reference_sync.py` | 8 | no-GPU reference values stay in sync with the published dataset |
+| `tests/test_report_decomposition.py` | 7 | integrator / report decomposition |
+| `tests/test_schema_parity.py` | 15 | stdlib schema checker ↔ `jsonschema` parity |
 
 ## 2. The L0 verifiability story in seconds
 
@@ -139,9 +139,13 @@ Expected: `[ecocompute-mlcube] wrote workspace/outputs/energy.json
 (ecocompute-energy/1.4, checked with jsonschema)`, exit code 0. Without
 `--dry_run` on a GPU-less host the same report is written and the exit code is
 4 — "no on-device measurement" — never 0. `python tools/doctor.py` explains why
-a real measurement cannot run here (on a GPU-less host it ends with
-`doctor summary: NOT READY - no usable GPU`, exit 1; that is the expected
-diagnosis, not a failure of the tool).
+a real measurement cannot run here. On a GPU-less host it ends with
+`doctor summary: NOT READY - no usable GPU (message above)` and exit code 1
+(`requirements-dev.txt` includes `nvidia-ml-py`, so the bindings import and
+the failure comes from NVML init; without `pynvml` installed the summary is
+`doctor summary: NOT READY - fix the NVML bindings first ...` instead, also
+exit code 1). Either summary is the expected diagnosis, not a failure of the
+tool.
 
 ## 5. CPU container and MLCube contract (needs Docker; verified in CI)
 
@@ -184,7 +188,7 @@ also shows the counter-proof: a missing parameter file yields `params_b: null`).
 python tools/check_release_pins.py
 ```
 
-Expected on `v1.0.0`: `release pins agree on schema-1.4-r14: 29 reference(s)
+Expected on `v1.0.0`: `release pins agree on schema-1.4-r14: 35 reference(s)
 across 7 file(s)` (exit 0). The check fails if `quickstart.sh`, `run.sh`,
 `README.md`, `QUICKSTART.md`, `SECURITY.md`, `.zenodo.json` and `TECHNICAL.md`
 disagree about the release tag, if the active image digest differs between

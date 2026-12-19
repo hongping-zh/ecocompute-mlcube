@@ -174,7 +174,7 @@ Ask **Watt** — a WorkBuddy expert built on the same measured dataset this cont
 ## Provenance
 
 - **Tool**: https://quantenergy.tech
-- **Paper** (SSRN #6854700): *Weight-Only Quantization Does Not Always Save Energy…* (preprint; journal version under review at JSS)
+- **Paper** (SSRN #6854700): *Weight-Only Quantization Does Not Always Save Energy…* (preprint)
 - **Software paper (JOSS submission)**: [paper.md](paper.md), bibliography [paper.bib](paper.bib); citation metadata in [CITATION.cff](CITATION.cff)
 - **Version names**: software release `v1.0.0` ↔ tag `schema-1.4-r14` (same runtime: container code, schema and validator hashes, pinned image digest) · report schema `ecocompute-energy/1.4` · Protocol v1.2 (`ecocompute-protocol/1.2`) · validator profile `v1.1-core` (compatibility name of the core conformance profile)
 - **Software (this repo) DOI**: concept DOI `10.5281/zenodo.23974825` always resolves to the latest version; version `v1.0.0` (the archival release of the `schema-1.4-r14` runtime) is `10.5281/zenodo.25402564`; the `schema-1.4-r14` version record is `10.5281/zenodo.25322789` (earlier: r7, `10.5281/zenodo.24707137`)

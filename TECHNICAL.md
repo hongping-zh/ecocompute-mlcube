@@ -40,7 +40,7 @@ ecocompute-mlcube/
 ├── requirements.lock.txt# full transitive lock (pip freeze from the verified image)
 ├── requirements-cu126.txt # native torch 2.7.x / CUDA 12.6 compatibility tier (bitsandbytes 0.46.0)
 ├── pin_matrix.json      # supported pinned-stack tiers: reference cu13 + torch2.7-cu126
-├── requirements-dev.txt # pyyaml, jsonschema, pytest (tests only)
+├── requirements-dev.txt # pyyaml, jsonschema, pytest, nvidia-ml-py (tests only)
 ├── schema/energy.schema.json   # JSON Schema for the report (energy + optional quality fields)
 ├── quality/             # fixed public-domain text the perplexity probe scores, + its sha256
 ├── examples/            # sample energy.json outputs (no-GPU + measured), schema-valid

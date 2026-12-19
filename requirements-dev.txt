@@ -1,5 +1,8 @@
 # Dev/test deps for the MLCube contract tests (no GPU required).
+# nvidia-ml-py is a pure-Python wheel (no driver needed); it lets tools/doctor.py
+# probe NVML and report the GPU-less diagnosis documented in REVIEWING.md.
 pyyaml>=6.0.1
 jsonschema>=4.0
 pytest>=7.0
 ruff==0.17.7
+nvidia-ml-py>=13.0
