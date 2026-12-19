@@ -19,7 +19,7 @@ First plain-version release: one software version number for the archival
 record and the JOSS paper. **No runtime change**: container code,
 `schema/energy.schema.json` (`026f2ca8…`), `tools/validate.py` (`db0763af…`)
 and the pinned container image digest (`sha256:04667168…`) are identical to
-`schema-1.4-r14`. 366 tests pass. Zenodo version DOI: `10.5281/zenodo.<NEW>`
+`schema-1.4-r14`. 366 tests pass. Zenodo version DOI: `10.5281/zenodo.25402564`
 (concept DOI `10.5281/zenodo.23974825`). The `v1.0.0` tag is the frozen
 submission tree; the version DOI is synced into `CITATION.cff`, `README.md`,
 `paper.md`/`paper.bib`, `NOTICE` and `.zenodo.json` in the follow-up commit on

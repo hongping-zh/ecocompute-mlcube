@@ -3,6 +3,7 @@ message: "If you use EcoCompute MLCube in your work, please cite it as below, an
 title: "EcoCompute MLCube: a reproducible energy-measurement container for quantized LLM inference"
 version: "1.0.0"
 date-released: "2026-12-19"
+doi: 10.5281/zenodo.25402564
 authors:
   - family-names: Zhang
     given-names: Hongping

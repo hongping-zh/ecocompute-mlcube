@@ -177,7 +177,7 @@ Ask **Watt** — a WorkBuddy expert built on the same measured dataset this cont
 - **Paper** (SSRN #6854700): *Weight-Only Quantization Does Not Always Save Energy…* (preprint; journal version under review at JSS)
 - **Software paper (JOSS submission)**: [paper.md](paper.md), bibliography [paper.bib](paper.bib); citation metadata in [CITATION.cff](CITATION.cff)
 - **Version names**: software release `v1.0.0` ↔ tag `schema-1.4-r14` (same runtime: container code, schema and validator hashes, pinned image digest) · report schema `ecocompute-energy/1.4` · Protocol v1.2 (`ecocompute-protocol/1.2`) · validator profile `v1.1-core` (compatibility name of the core conformance profile)
-- **Software (this repo) DOI**: concept DOI `10.5281/zenodo.23974825` always resolves to the latest version; version `v1.0.0` is the archival release of the `schema-1.4-r14` runtime; the `schema-1.4-r14` version record is `10.5281/zenodo.25322789` (earlier: r7, `10.5281/zenodo.24707137`)
+- **Software (this repo) DOI**: concept DOI `10.5281/zenodo.23974825` always resolves to the latest version; version `v1.0.0` (the archival release of the `schema-1.4-r14` runtime) is `10.5281/zenodo.25402564`; the `schema-1.4-r14` version record is `10.5281/zenodo.25322789` (earlier: r7, `10.5281/zenodo.24707137`)
 - **Main dataset (concept) DOI**: `10.5281/zenodo.19647289` (always resolves to the latest version — currently v1.2.0)
 - **Dataset v1.2.0 (current)**: `10.5281/zenodo.24709376` (measurement-basis labels, per-run records and table/figure scripts)
 - **Dataset v1.1.0 (previous version)**: `10.5281/zenodo.19647290` (source of no-GPU reference values)
