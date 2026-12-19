@@ -31,7 +31,10 @@ therefore means exactly one thing: gallery archiving.
    python3 tools/validate.py ecocompute-out/energy.json --profile v1.1-core
    ```
    Aim for `protocol-conformant` or `dataset-eligible`. `schema-valid` alone means
-   the structure is correct but some protocol MUSTs are not met.
+   the structure is correct but some protocol MUSTs are not met. (`v1.1-core` is
+   the validator's core-profile name — under Protocol v1.2 it checks every v1.1
+   core MUST plus the v1.2 window-class and `protocol_version` rules; see
+   `REVIEWING.md`.)
 
    Or let your CI do it: this repo ships a reusable GitHub Action that runs the
    same validator — no Docker, no GPU, about 20 seconds:
@@ -267,7 +270,9 @@ the following thresholds:
   (ROCm detection, context_length handling, the ROCm telemetry sampler),
   plus cross-checking the result against real hardware.
 - **≥ 1 qualified data submission** — an `energy.json` that validates
-  `protocol-conformant` (`tools/validate.py --profile v1.1-core`) and is
+  `protocol-conformant` (`tools/validate.py --profile v1.1-core`, the core
+  conformance profile: all Protocol v1.1 MUSTs plus the Protocol v1.2
+  window-class and `protocol_version` rules) and is
   accepted into the published dataset, i.e. archived in the
   [replications gallery](https://quantenergy.tech/replications) as defined
   [above](#1-run-a-measurement-and-submit-a-replication).

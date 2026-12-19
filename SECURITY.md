@@ -3,7 +3,8 @@
 ## Supported release
 
 Only the latest tagged release receives fixes. At the time of writing this is
-`schema-1.4-r14`.
+`v1.0.0` (runtime identical to the `schema-1.4-r14` tag: same container code,
+schema, validator and pinned image digest).
 
 ## Reporting a vulnerability
 

@@ -2,13 +2,60 @@
 
 Release history of the ecocompute-energy MLCube. Tags follow the schema
 version plus a release counter (`schema-1.3-r1` … `schema-1.3-r11`, then
-`schema-1.4-r12`, `schema-1.4-r13`, `schema-1.4-r14`); the in-report `l0_revision` field tracks the L0 sampler
+`schema-1.4-r12`, `schema-1.4-r13`, `schema-1.4-r14`); starting with `v1.0.0`
+(2026-12-19) the project also carries a plain software version label: `v1.0.0`
+has the same runtime as `schema-1.4-r14` and is the archival release cited by
+the JOSS submission. The in-report `l0_revision` field tracks the L0 sampler
 revision separately (e.g. the r6 release shipped `1.3-r7` L0 fields; the
 r7 tag carries them forward).
 
 Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
+
+## v1.0.0 (2026-12-19) — archival software release for the JOSS submission (runtime = schema-1.4-r14)
+
+First plain-version release: one software version number for the archival
+record and the JOSS paper. **No runtime change**: container code,
+`schema/energy.schema.json` (`026f2ca8…`), `tools/validate.py` (`db0763af…`)
+and the pinned container image digest (`sha256:04667168…`) are identical to
+`schema-1.4-r14`. 366 tests pass. Zenodo version DOI: `10.5281/zenodo.<NEW>`
+(concept DOI `10.5281/zenodo.23974825`). The `v1.0.0` tag is the frozen
+submission tree; the version DOI is synced into `CITATION.cff`, `README.md`,
+`paper.md`/`paper.bib`, `NOTICE` and `.zenodo.json` in the follow-up commit on
+`main`.
+
+- **JOSS submission files.** `paper.md` and `paper.bib` (Summary, Statement of
+  need, State of the field, Software design, Validation and testing, Research
+  impact statement, Author contributions, AI usage disclosure,
+  Acknowledgements, References) and `REVIEWING.md` — a no-GPU review path (366
+  CPU tests, reference validator outputs, `Dockerfile.cpu` + MLCube contract,
+  L0 demo).
+- **Metadata fixes.** `CITATION.cff` gains `version: 1.0.0`,
+  `date-released: 2026-12-19` and `doi`; the `.zenodo.json` description is
+  refreshed and its `references` related identifier points at
+  `hongping-zh/ecocompute-mlcube` (was `ecocompute-ai`); `NOTICE` lists the
+  correct dataset DOIs (`10.5281/zenodo.19647289` concept,
+  `10.5281/zenodo.24709376` v1.2.0, `10.5281/zenodo.19647290` v1.1.0), the
+  repository URL and the software DOI (was `10.5281/zenodo.21066652` /
+  `ecocompute-ai`); README wording moves from Protocol v1.1 to Protocol v1.2
+  (validator profile `v1.1-core` explained), the provenance DOIs are corrected
+  (no longer the r7 record as "current"), and the stale "not yet archived" note
+  is replaced.
+- **Issue template.** The Colab contact link is pinned to the
+  `site-2026-12-17b` tag and no longer claims the notebook produces "the same
+  energy.json": it measures the decode-only window only, and decode-only
+  reports are not comparable with legacy generation-window anchors.
+- **Image pin unchanged.** A `v*` tag triggers `publish-image.yml`, which
+  builds a fresh manifest from the `v1.0.0` commit (distinct image ID,
+  identical runtime code/schema/validator); the reproducible measurement image
+  remains the r14 digest `sha256:04667168…`.
+- **Correction to the r14 notes below.** r14 was archived on Zenodo:
+  `10.5281/zenodo.25322789` (version label `schema-1.4-r14`). The sentence
+  "No new Zenodo deposit was created for r14" and the claim that the latest
+  software record is r11 are wrong. Earlier software version records: r12
+  `10.5281/zenodo.25266218`, r13 `10.5281/zenodo.25314155`;
+  `10.5281/zenodo.25240683` (label `run-v5`) archives r11 together with run-v5.
 
 ## schema-1.4-r14 (2026-12-17) — Protocol v1.2: machine-readable window class and protocol_version
 
@@ -18,8 +65,8 @@ additively (`026f2ca8…` / `db0763af…`, full hashes in TECHNICAL.md "Pinned
 artifacts" and on the release page) and the container fixes the decode-loop
 off-by-one, declares `protocol_version: "ecocompute-protocol/1.2"`, aligns
 `--prefetch` with the site curve's window class, and enforces release-pin
-integrity. 366 tests (was 352 at r13). No new Zenodo deposit was created for
-r14.
+integrity. 366 tests (was 352 at r13). Archived on Zenodo:
+`10.5281/zenodo.25322789` (version label `schema-1.4-r14`).
 
 - **Machine-readable window class.** `schema/energy.schema.json` adds the
   optional `measurement.window_class` enum (`legacy-generation-window` /
@@ -44,9 +91,12 @@ r14.
 - **Protocol v1.2 (site edition).** The normative text is published at
   quantenergy.tech (decode-only default, required `window_class`); the archived
   Protocol v1.1 (Zenodo `10.5281/zenodo.22958675`) remains the historical
-  reference for legacy generation-window reports. The site-edition v1.2 has
-  no Zenodo DOI yet, and the latest archived software record remains r11
-  (`10.5281/zenodo.25240683`).
+  reference for legacy generation-window reports. The site-edition v1.2 has no
+  separate protocol-document DOI yet; the software release carrying it is
+  archived on Zenodo as `10.5281/zenodo.25322789` (earlier software version
+  records: r12 `10.5281/zenodo.25266218`, r13 `10.5281/zenodo.25314155`;
+  `10.5281/zenodo.25240683`, label `run-v5`, archives r11 together with
+  run-v5).
 - **Decode count off-by-one.** The prefill logits produce the first greedy
   token, so a 256-token decode now starts from that seed and performs 255
   cached forward passes instead of 256 (previously a 256-token request

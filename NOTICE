@@ -8,10 +8,14 @@ You may obtain a copy of the License at
     http://www.apache.org/licenses/LICENSE-2.0
 
 This product references the EcoCompute dataset and paper:
-- Tool:    https://quantenergy.tech
-- Dataset: Zenodo DOI 10.5281/zenodo.21066652
-- Paper:   SSRN #6854700 (under review)
-- Code:    https://github.com/hongping-zh/ecocompute-ai
+- Tool:     https://quantenergy.tech
+- Software: https://github.com/hongping-zh/ecocompute-mlcube (this repository)
+            software DOI (concept): 10.5281/zenodo.23974825
+            version doi (v1.0.0): synced at release
+- Dataset:  main dataset (concept) DOI 10.5281/zenodo.19647289
+            v1.2.0 DOI 10.5281/zenodo.24709376
+            v1.1.0 DOI 10.5281/zenodo.19647290
+- Paper:    SSRN #6854700 (preprint; journal version under review)
 
 Trademark notice: MLCOMMONS, MLPERF, and MLCUBE are trademarks of MLCommons
 Association. This project references them nominatively only, to describe the

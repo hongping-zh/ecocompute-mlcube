@@ -1,6 +1,8 @@
 cff-version: 1.2.0
 message: "If you use EcoCompute MLCube in your work, please cite it as below, and cite the EcoCompute dataset you compare against (see the Provenance section of the README)."
 title: "EcoCompute MLCube: a reproducible energy-measurement container for quantized LLM inference"
+version: "1.0.0"
+date-released: "2026-12-19"
 authors:
   - family-names: Zhang
     given-names: Hongping

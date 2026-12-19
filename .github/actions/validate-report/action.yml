@@ -1,7 +1,10 @@
 name: 'EcoCompute validate report'
 description: >-
-  Validate an EcoCompute measurement report JSON against Protocol v1.1, using
-  the same tools/validate.py the maintainers run — no Docker, no GPU, ~20 s.
+  Validate an EcoCompute measurement report JSON against the EcoCompute
+  Protocol (v1.2; the default v1.1-core profile is the core conformance
+  profile, which includes the v1.2 window-class and protocol_version rules),
+  using the same tools/validate.py the maintainers run — no Docker, no GPU,
+  ~20 s.
 branding:
   icon: 'check-circle'
   color: 'green'

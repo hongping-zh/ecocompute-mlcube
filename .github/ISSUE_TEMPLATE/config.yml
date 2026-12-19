@@ -4,8 +4,8 @@ contact_links:
     url: https://github.com/hongping-zh/ecocompute-mlcube/discussions
     about: Ask questions, share a run, or propose changes — Discussions is open to everyone.
   - name: No local GPU? Run the free Colab T4 notebook
-    url: https://colab.research.google.com/github/hongping-zh/quant-energy/blob/main/notebooks/ecocompute-measure.ipynb
-    about: The notebook runs the same NVML measurement and produces the same energy.json.
+    url: https://colab.research.google.com/github/hongping-zh/quant-energy/blob/site-2026-12-17b/notebooks/ecocompute-measure.ipynb
+    about: Pinned to the site-2026-12-17b tag. The notebook measures the decode-only window on a free Colab T4 GPU with the same NVML sampling and writes a schema-1.4 report checked by the tag-pinned validator. It is not the container run, and decode-only reports are not comparable with legacy generation-window anchors.
   - name: GSF awesome-green-software listing
     url: https://github.com/Green-Software-Foundation/awesome-green-software
     about: EcoCompute is listed in the Green Software Foundation curated list (AI — Energy).
