@@ -151,7 +151,10 @@ tool.
 
 CI runs these steps on every push (`.github/workflows/ci.yml`, jobs
 `cpu-image` and `mlcube-contract`), so a reviewer with Docker can repeat them
-verbatim:
+verbatim. The commands below use the tag `ecocompute/mlcube-energy:cpu-verify`,
+which is the tag `mlcube.cpu.yaml` and the `mlcube-contract` job expect; the
+`cpu-image` job builds the same `Dockerfile.cpu` image under the tag
+`ecocompute/mlcube-energy:cpu`.
 
 ```bash
 # 1. Build the slim CPU image (python:3.10-slim + pyyaml, no torch)
@@ -165,13 +168,15 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/out:/workspace/outputs" \
 echo "exit: $?"   # expected: 4 (no on-device measurement)
 ```
 
-The job then asserts that `out/energy.json` has `certified_benchmark_result:
-false`, `results.basis != "measured"`, `measurement_source` starting with
-`ecocompute-dataset`, no `quality` block, and validates against
-`schema/energy.schema.json`.
+The `cpu-image` job asserts that `out/energy.json` has
+`certified_benchmark_result: false` and `results.basis != "measured"`, and
+validates it against `schema/energy.schema.json` (it does not assert
+`measurement_source` or the absence of a `quality` block — those assertions
+belong to the `mlcube-contract` job below).
 
-The `mlcube-contract` job drives the same image through the official MLCommons
-`mlcube` CLI (v0.0.9 on Python 3.10; `pip install "pip<24.1"` first):
+The `mlcube-contract` job builds `ecocompute/mlcube-energy:cpu-verify` and
+drives that image through the official MLCommons `mlcube` CLI (v0.0.9 on
+Python 3.10; `pip install "pip<24.1"` first):
 
 ```bash
 mlcube run --mlcube=mlcube.cpu.yaml --platform=docker --task=energy_estimate
@@ -181,6 +186,10 @@ Expected: exit 4; the info log shows `workspace/parameters:/mlcube_io0`,
 `workspace/outputs:/mlcube_io1` and `--parameters_file=/mlcube_io0/energy_params.yaml`;
 `params_b == 1.1` proves the mounted parameter file was actually read (the job
 also shows the counter-proof: a missing parameter file yields `params_b: null`).
+The job also asserts `certified_benchmark_result: false`, `results.basis !=
+"measured"`, `measurement_source` starting with `ecocompute-dataset`, no
+`quality` block, and provenance (`code_commit` equal to the CI commit, `image`
+equal to `ecocompute/mlcube-energy:cpu-verify`).
 
 ## 6. Release-pin integrity check
 
