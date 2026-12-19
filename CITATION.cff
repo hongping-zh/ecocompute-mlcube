@@ -33,3 +33,14 @@ keywords:
   - reproducibility
   - benchmark
 license: Apache-2.0
+references:
+  - type: standard
+    title: "EcoCompute Protocol v1.2: A Micro-Benchmark Specification for Quantization Energy in LLM Inference"
+    authors:
+      - family-names: Zhang
+        given-names: Hongping
+        orcid: https://orcid.org/0009-0000-2529-4613
+    year: 2026
+    version: "1.2"
+    doi: "10.5281/zenodo.25410365"
+    url: "https://doi.org/10.5281/zenodo.25410365"

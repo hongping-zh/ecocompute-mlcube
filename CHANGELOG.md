@@ -13,6 +13,14 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
+## Protocol v1.2 archived (2026-12-19) — docs-only, no runtime change
+
+The normative EcoCompute Protocol v1.2 text is archived on Zenodo: version DOI
+`10.5281/zenodo.25410365`, concept DOI `10.5281/zenodo.25410364`. No container
+code, schema (`026f2ca8…`) or validator (`db0763af…`) changed; 366 tests pass.
+`README.md` (Provenance), `TECHNICAL.md`, `.zenodo.json` (related identifier for
+future deposits), `paper.md`/`paper.bib` and `CITATION.cff` now cite the DOI.
+
 ## v1.0.0 (2026-12-19) — archival software release for the JOSS submission (runtime = schema-1.4-r14)
 
 First plain-version release: one software version number for the archival

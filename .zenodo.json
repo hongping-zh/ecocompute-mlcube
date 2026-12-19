@@ -41,8 +41,12 @@
       "relation": "isSupplementTo"
     },
     {
-      "identifier": "10.5281/zenodo.22958675",
+      "identifier": "10.5281/zenodo.25410365",
       "relation": "isDescribedBy"
+    },
+    {
+      "identifier": "10.5281/zenodo.22958675",
+      "relation": "references"
     },
     {
       "identifier": "https://github.com/hongping-zh/ecocompute-mlcube",
