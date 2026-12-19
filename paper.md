@@ -15,6 +15,7 @@ authors:
   - name: Bo Chen
     affiliation: 2
   - name: Amarjith Sah
+    orcid: 0009-0004-8059-7245
     affiliation: 3
 affiliations:
   - name: Independent Researcher, Changsha, Hunan, China
@@ -75,7 +76,7 @@ After the corresponding author, authors are listed alphabetically. **Hongping Zh
 
 # AI usage disclosure
 
-Amarjith Sah used generative-AI assistants (Claude and Instinct) to draft code, tests and pull-request text for their contributions; the output was checked against the project's mock-based test suite and by running the tests. All AMD-side validation of that work remains mock-only pending real-device validation.
+Amarjith Sah used generative-AI assistants (Claude and an AI assistant) to draft code, tests and pull-request text for their contributions; the output was checked against the project's mock-based test suite and by running the tests. All AMD-side validation of that work remains mock-only pending real-device validation.
 
 > **Draft note — remove before submission.** JOSS requires one AI-usage disclosure covering all authors. Add Hongping Zhang's and Bo Chen's statements here: tools, models and versions used (if any), where they were used, and how the output was checked — or "no generative-AI tools were used".
 

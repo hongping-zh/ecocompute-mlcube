@@ -11,6 +11,7 @@ authors:
     affiliation: Independent Researcher, Changsha, Hunan, China
   - family-names: Sah
     given-names: Amarjith
+    orcid: https://orcid.org/0009-0004-8059-7245
     affiliation: AVN Institute of Engineering and Technology, Hyderabad, India
 type: software
 repository-code: "https://github.com/hongping-zh/ecocompute-mlcube"
