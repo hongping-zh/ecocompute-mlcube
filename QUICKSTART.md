@@ -35,6 +35,8 @@ Complete setup instructions for running EcoCompute energy measurements.
 - Access to GitHub Container Registry (for Docker image)
 - Optional: access to quantenergy.tech (for curve overlay)
 
+**Free Colab T4?** The [Colab notebook](https://colab.research.google.com/github/hongping-zh/quant-energy/blob/main/notebooks/ecocompute-measure.ipynb) needs no local GPU, but on a free T4 the forced cooldown before the second arm falls short of the protocol’s idle target (the CUDA context alone lifts the idle floor to about 27 W), so its report is written and `schema-valid` with `cooldown_converged: false` — **not protocol-conformant** — and session-to-session throughput varies by roughly 5%; treat the numbers as directional only. Background: [27 watts on an empty T4](https://quantenergy.tech/blog/cooldown-line-27-watts.html) · record [#50](https://github.com/hongping-zh/ecocompute-mlcube/issues/50).
+
 ---
 
 ## Installation
