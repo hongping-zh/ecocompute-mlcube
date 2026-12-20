@@ -240,3 +240,24 @@ Limits of that evidence are stated in `TECHNICAL.md` ("Certificates, not
 proofs"): the validator is written by the same author as the container, and L0
 re-computation makes tampering evident but does not prove a trace was not
 wholly fabricated.
+
+## Release provenance: main versus `schema-1.4-r14`
+
+Archived `v1.0.0` has the same runtime as tag `schema-1.4-r14`. To confirm
+that `origin/main` has not drifted from the released code:
+
+```bash
+git fetch --tags origin
+git diff --name-only schema-1.4-r14 origin/main
+sha256sum schema/energy.schema.json tools/validate.py
+```
+
+At the time of writing the diff lists 15 documentation and metadata files
+only: `paper.md`, `paper.bib`, `CITATION.cff`, `.zenodo.json`, `README.md`,
+`REVIEWING.md`, `TECHNICAL.md`, `CHANGELOG.md`, `CONTRIBUTING.md`,
+`SECURITY.md`, `NOTICE`, `examples/README.md`, `requirements-dev.txt`,
+`.github/ISSUE_TEMPLATE/config.yml` and
+`.github/actions/validate-report/action.yml`. `entrypoint.py`, `adapters/`,
+`schema/`, `tools/`, `Dockerfile*`, `requirements*.txt`,
+`requirements.lock.txt` and `mlcube*.yaml` are identical between the two, and
+the two `sha256sum` values equal the digests listed above.
