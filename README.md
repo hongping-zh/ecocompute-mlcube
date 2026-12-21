@@ -2,16 +2,15 @@
 
 **EcoCompute** is an open-source [MLCube](https://mlcommons.org/en/mlcube/) container plus 360+ measured configurations across 4 GPU architectures (Turing, Ampere, Ada, Blackwell; mostly n = 2, direct NVML). See where YOUR measurement falls on the published crossover curve — or verify a shipped record in 30 seconds on CPU.
 
-**[▶ Try the 30-second CPU demo — no GPU needed](#30-second-demo--no-gpu)**  
-Then measure on your own GPU: [3-command quickstart](#quick-start--3-commands) · [free Colab T4](https://colab.research.google.com/github/hongping-zh/quant-energy/blob/site-2026-12-19b/notebooks/ecocompute-measure.ipynb)
+**[▶ Try the 30-second CPU demo — no GPU needed](#30-second-demo--no-gpu)**
+
+⭐ **If this saves you a quantization mistake — or catches one — [star the repo](https://github.com/hongping-zh/ecocompute-mlcube).** Stars are how the next person finds it.
 
 [![CI](https://github.com/hongping-zh/ecocompute-mlcube/actions/workflows/ci.yml/badge.svg)](https://github.com/hongping-zh/ecocompute-mlcube/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/ecocompute-mlcube.svg)](https://pypi.org/project/ecocompute-mlcube/)
 [![Release](https://img.shields.io/github/v/release/hongping-zh/ecocompute-mlcube)](https://github.com/hongping-zh/ecocompute-mlcube/releases/latest)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23974825.svg)](https://doi.org/10.5281/zenodo.23974825)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-
-> **Free Colab T4 note (§4.6.2):** on a free T4 the forced cooldown before the second arm cannot reach the protocol’s idle target — once the CUDA context is active the card idles at about 27 W — so a T4 report is written and `schema-valid`, records `cooldown_converged: false`, and stays below `protocol-conformant`. Session-to-session throughput on the same card also varies by roughly 5%, so treat free-T4 numbers as directional only. Background: [27 watts on an empty T4](https://quantenergy.tech/blog/cooldown-line-27-watts.html) · verification record [#50](https://github.com/hongping-zh/ecocompute-mlcube/issues/50).
 
 **Proof, not promises:**
 ✅ [3 external contributors · 7 runs — external observations on RTX 3050 Ti, V100S and A800, including the first decode-only-layer replication](#acknowledgments) ·
@@ -26,7 +25,7 @@ Then measure on your own GPU: [3-command quickstart](#quick-start--3-commands) �
 
 Challenges "quantize everything = green" with real measurements — see [What we found](#what-we-found).
 
-⭐ **If this saves you a quantization mistake — or catches one — [star the repo](https://github.com/hongping-zh/ecocompute-mlcube).** Stars are how the next person finds it.
+> **Free Colab T4 note (§4.6.2):** free-T4 runs are directional only — once the CUDA context is active the T4 idles at about 27 W, so the forced cooldown cannot reach the protocol’s idle target and the report records `cooldown_converged: false` (below `protocol-conformant`); session-to-session throughput also varies by ~5%. Background: [27 watts on an empty T4](https://quantenergy.tech/blog/cooldown-line-27-watts.html) · verification record [#50](https://github.com/hongping-zh/ecocompute-mlcube/issues/50).
 
 ---
 
@@ -51,6 +50,8 @@ python tools/demo.py
 `demo` runs the validator over the two shipped example reports and shows the §4.7.5/§4.7.6 re-computation clauses firing on exactly the tampered one — the same recomputation the paper's Section 3.8 performs on archived records.
 
 The same package carries `ecocompute validate REPORT` (the Protocol v1.2 verdict ladder) and `ecocompute doctor` (or `python tools/doctor.py` in a checkout) — the plain-language prerequisite check before a real measurement. It tells you exactly why a measurement cannot run yet, with fixable messages ("NVML bindings not installed — `pip install nvidia-ml-py`", "MIG is enabled — samples are per MIG instance, not comparable with whole-GPU runs").
+
+Ready to measure on your own GPU? [3-command quickstart](#quick-start--3-commands) · [free Colab T4](https://colab.research.google.com/github/hongping-zh/quant-energy/blob/site-2026-12-19b/notebooks/ecocompute-measure.ipynb) (directional only — free-T4 runs record `cooldown_converged: false`, see the note above).
 
 ---
 

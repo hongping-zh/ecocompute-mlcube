@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """EcoCompute demo - the verification story, on CPU, in seconds.
 
-No GPU, no torch, no model download: the only dependency is jsonschema,
-the validator's own. The demo runs tools/validate.py over the two
-reports shipped under examples/ and checks that the re-computation
-clauses (Protocol v1.1 4.7.5/4.7.6) behave exactly as designed:
+No GPU, no torch, no model download: Python 3.10+ only - jsonschema is
+optional (a bundled stdlib checker covers the shipped schema). The demo
+runs tools/validate.py over the two reports shipped under examples/ and
+checks that the re-computation clauses (4.7.5/4.7.6) behave exactly as
+designed:
 
   accepted-trace            schema-valid; the digest and re-integration
                             clauses are SILENT: the sidecar CSV's raw

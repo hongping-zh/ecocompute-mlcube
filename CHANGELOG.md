@@ -13,6 +13,19 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
+## README first-screen cleanup (2026-12-21) — docs-only, no runtime change
+
+`README.md` now opens with the 30-second demo link alone, followed by the star
+call-to-action and the badge row; the free-Colab T4 caveat (`cooldown_converged:
+false`, directional only) moved from the first screen down to just after the
+"What we found" line, and the quickstart / Colab links moved into the 30-second
+demo section. `tools/demo.py`'s docstring no longer calls `jsonschema` the only
+dependency (it is optional; a bundled stdlib checker covers the shipped schema)
+and labels the re-computation clauses `4.7.5/4.7.6` without a stale protocol
+version. `pypi/check_package.py` gains doc-drift checks (PyPI command and badge
+in README, optional-jsonschema wording in the demo docstring). No code, schema
+or validator change; pytest stays at 366 tests.
+
 ## PyPI package `ecocompute-mlcube` 1.0.0 (2026-12-21) — packaging only, no runtime change
 
 `pipx run ecocompute-mlcube demo` now runs the 30-second verification demo with
