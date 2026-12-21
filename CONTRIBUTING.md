@@ -122,10 +122,13 @@ python3 entrypoint.py energy_estimate --dry_run \
 
 #### PyPI package (`pypi/`)
 
-The `ecocompute` wheel on PyPI lives in `pypi/`: it bundles `tools/demo.py`,
+The `ecocompute-mlcube` package on PyPI lives in `pypi/`: it bundles `tools/demo.py`,
 `tools/doctor.py`, `tools/validate.py`, `schema/energy.schema.json` and the two
 trace examples as byte-identical copies, so the wheel ships exactly the files
-the repo pins. After changing any of them, run:
+the repo pins. (The distribution is `ecocompute-mlcube` because PyPI rejects
+the bare name `ecocompute` as too similar to the unrelated project
+`eco-compute`; the installed command is `ecocompute`, with `ecocompute-mlcube`
+as an alias.) After changing any of them, run:
 
 ```bash
 python pypi/sync_bundle.py        # rewrite the copies from the repo sources
