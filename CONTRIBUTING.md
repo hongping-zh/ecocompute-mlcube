@@ -120,6 +120,22 @@ python3 entrypoint.py energy_estimate --dry_run \
     --output_dir workspace/outputs
 ```
 
+#### PyPI package (`pypi/`)
+
+The `ecocompute` wheel on PyPI lives in `pypi/`: it bundles `tools/demo.py`,
+`tools/doctor.py`, `tools/validate.py`, `schema/energy.schema.json` and the two
+trace examples as byte-identical copies, so the wheel ships exactly the files
+the repo pins. After changing any of them, run:
+
+```bash
+python pypi/sync_bundle.py        # rewrite the copies from the repo sources
+python pypi/check_package.py      # bundle sync + metadata + CLI, no build
+```
+
+CI's `pypi-package` job runs both, builds the sdist and wheel, and installs each
+into a clean venv. `tools/validate.py` and the schema are hash-pinned in
+`TECHNICAL.md`; the copies are not a second source of truth.
+
 #### Code style
 
 - Python 3.9+. The container image uses the version pinned in `requirements.lock.txt`.

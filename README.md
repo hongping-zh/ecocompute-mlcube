@@ -6,6 +6,7 @@
 Then measure on your own GPU: [3-command quickstart](#quick-start--3-commands) · [free Colab T4](https://colab.research.google.com/github/hongping-zh/quant-energy/blob/site-2026-12-19b/notebooks/ecocompute-measure.ipynb)
 
 [![CI](https://github.com/hongping-zh/ecocompute-mlcube/actions/workflows/ci.yml/badge.svg)](https://github.com/hongping-zh/ecocompute-mlcube/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/ecocompute.svg)](https://pypi.org/project/ecocompute/)
 [![Release](https://img.shields.io/github/v/release/hongping-zh/ecocompute-mlcube)](https://github.com/hongping-zh/ecocompute-mlcube/releases/latest)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23974825.svg)](https://doi.org/10.5281/zenodo.23974825)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
@@ -31,7 +32,13 @@ Challenges "quantize everything = green" with real measurements — see [What we
 
 ## 30-second demo — no GPU
 
-CPU only, from a clone of this repo. Python 3.10+ and `jsonschema` (`pip install jsonschema`) are the only requirements — no GPU, no Docker, no model download:
+CPU only, no GPU, no Docker, no model download. Python 3.10+ is the only requirement — the same tools are on PyPI, so there is nothing to clone:
+
+```bash
+pipx run ecocompute demo     # or: uvx ecocompute demo — or: pip install ecocompute
+```
+
+Prefer a checkout? From a clone of this repo (`jsonschema` optional — a bundled stdlib checker covers the shipped schema):
 
 ```bash
 git clone --depth 1 https://github.com/hongping-zh/ecocompute-mlcube
@@ -41,7 +48,7 @@ python tools/demo.py
 
 `demo` runs the validator over the two shipped example reports and shows the §4.7.5/§4.7.6 re-computation clauses firing on exactly the tampered one — the same recomputation the paper's Section 3.8 performs on archived records.
 
-`python tools/doctor.py` (same prerequisites) is the plain-language prerequisite check before a real measurement. It tells you exactly why a measurement cannot run yet, with fixable messages ("NVML bindings not installed — `pip install nvidia-ml-py`", "MIG is enabled — samples are per MIG instance, not comparable with whole-GPU runs").
+The same package carries `ecocompute validate REPORT` (the Protocol v1.2 verdict ladder) and `ecocompute doctor` (or `python tools/doctor.py` in a checkout) — the plain-language prerequisite check before a real measurement. It tells you exactly why a measurement cannot run yet, with fixable messages ("NVML bindings not installed — `pip install nvidia-ml-py`", "MIG is enabled — samples are per MIG instance, not comparable with whole-GPU runs").
 
 ---
 

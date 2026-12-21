@@ -233,7 +233,7 @@ def main() -> int:
     print("\ndoctor summary: READY (a WARN line means the measurement can "
           "run, but its comparability has a caveat - read the messages above)")
     print("next: a real measurement - see QUICKSTART.md; the CPU demo of the")
-    print("verification story: python tools/demo.py")
+    print("verification story: python tools/demo.py  (PyPI install: ecocompute demo)")
     return 0
 
 

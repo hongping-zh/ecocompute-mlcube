@@ -1,0 +1,69 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ecocompute"
+dynamic = ["version"]
+description = "EcoCompute command line: 30-second CPU demo, Protocol v1.2 report validator, measurement-prerequisite doctor"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [
+  { name = "Hongping Zhang" },
+  { name = "Amarjith Sah" },
+]
+keywords = [
+  "LLM",
+  "inference",
+  "energy",
+  "quantization",
+  "NVML",
+  "reproducibility",
+  "benchmark",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Console",
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: System :: Benchmark",
+]
+dependencies = []
+
+[project.optional-dependencies]
+jsonschema = ["jsonschema>=4.0"]
+
+[project.scripts]
+ecocompute = "ecocompute.cli:main"
+
+[project.urls]
+Homepage = "https://quantenergy.tech/"
+Repository = "https://github.com/hongping-zh/ecocompute-mlcube"
+"Protocol v1.2" = "https://doi.org/10.5281/zenodo.25410365"
+"Dataset v1.2.0" = "https://doi.org/10.5281/zenodo.24709376"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+include-package-data = false
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "ecocompute.__version__" }
+
+[tool.setuptools.package-data]
+ecocompute = [
+  "_bundle/tools/*.py",
+  "_bundle/schema/*.json",
+  "_bundle/examples/accepted-trace/*",
+  "_bundle/examples/rejected-tampered-trace/*",
+]

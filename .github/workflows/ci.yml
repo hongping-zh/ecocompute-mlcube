@@ -45,6 +45,60 @@ jobs:
             exit 1
           fi
 
+  pypi-package:
+    name: PyPI package (bundle, build, clean install)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.10"
+      # Source-tree checks first (no build): bundle sync, metadata, CLI.
+      - run: pip install build twine tomli
+      - run: python pypi/check_package.py
+      - name: Build sdist + wheel from pypi/
+        run: python -m build pypi --outdir dist-pypi
+      - run: python -m twine check dist-pypi/*
+      - name: Clean venv - install the wheel, run every command
+        run: |
+          python -m venv /tmp/wheel-venv
+          /tmp/wheel-venv/bin/pip install -q --upgrade pip
+          /tmp/wheel-venv/bin/pip install --no-cache-dir dist-pypi/ecocompute-*.whl
+          test "$(/tmp/wheel-venv/bin/ecocompute --version)" = \
+               "ecocompute $(/tmp/wheel-venv/bin/python -c 'import ecocompute; print(ecocompute.__version__)')"
+          /tmp/wheel-venv/bin/ecocompute demo
+          /tmp/wheel-venv/bin/python -m ecocompute demo > /dev/null
+          set +e
+          /tmp/wheel-venv/bin/ecocompute doctor > doctor.out 2>&1
+          rc=$?
+          set -e
+          cat doctor.out
+          # No GPU and no pynvml in this fresh venv: NOT READY, exit 1, no traceback.
+          if [ "$rc" -ne 1 ] || ! grep -q "doctor summary: NOT READY" doctor.out \
+             || grep -q "Traceback" doctor.out; then
+            echo "::error::doctor in clean venv: expected exit 1 + NOT READY, got $rc"
+            exit 1
+          fi
+          /tmp/wheel-venv/bin/python - <<'PY'
+          import json, subprocess, sys
+          from pathlib import Path
+          import ecocompute
+          example = (Path(ecocompute.__file__).parent / "_bundle" / "examples"
+                     / "accepted-trace" / "energy.json")
+          p = subprocess.run(
+              [sys.executable, "-m", "ecocompute", "validate", str(example), "--json"],
+              capture_output=True, text=True)
+          assert p.returncode == 1, (p.returncode, p.stdout, p.stderr)
+          assert json.loads(p.stdout)["verdict"] == "schema-valid", p.stdout
+          print("installed wheel: validate OK")
+          PY
+      - name: Clean venv - install the sdist and run the demo
+        run: |
+          python -m venv /tmp/sdist-venv
+          /tmp/sdist-venv/bin/pip install -q --upgrade pip
+          /tmp/sdist-venv/bin/pip install --no-cache-dir dist-pypi/ecocompute-*.tar.gz
+          /tmp/sdist-venv/bin/ecocompute demo
+
   release-pins:
     name: release pins agree
     runs-on: ubuntu-latest

@@ -111,7 +111,7 @@ def main() -> int:
     if all_ok:
         print("demo result: both cases behaved as documented (exit 0)")
         print("next steps: a real measurement needs a GPU - see QUICKSTART.md;")
-        print("doctor checks yours: python tools/doctor.py")
+        print("doctor checks yours: python tools/doctor.py  (PyPI install: ecocompute doctor)")
         return 0
     print("demo result: a case misbehaved - validator regression (exit 1)")
     return 1

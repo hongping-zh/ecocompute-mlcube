@@ -1,0 +1,265 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://quantenergy.tech/schema/energy.schema.json",
+  "title": "EcoCompute energy-methodology report",
+  "description": "One LLM inference energy measurement, in an MLCommons-style energy-reporting format. Not a certified benchmark result.",
+  "type": "object",
+  "required": ["schema_version", "benchmark", "scenario", "system_under_test", "workload", "measurement", "results"],
+  "properties": {
+    "schema_version": {"type": "string", "enum": ["ecocompute-energy/1.0", "ecocompute-energy/1.2", "ecocompute-energy/1.3", "ecocompute-energy/1.4"]},
+    "protocol_version": {"type": "string", "pattern": "^ecocompute-protocol/[0-9]+\\.[0-9]+$", "description": "Protocol version the report claims to follow (Protocol v1.2 §4.4.5). A measured decode-only report MUST declare ecocompute-protocol/1.2 or later; tools/validate.py enforces the version floor. Legacy v1.1 reports may omit the field; the container writes ecocompute-protocol/1.2 on current main."},
+    "benchmark": {"type": "string", "const": "ecocompute-energy-methodology"},
+    "follows_mlcommons_energy_reporting_conventions": {"type": "boolean"},
+    "certified_benchmark_result": {"type": "boolean", "const": false},
+    "scenario": {"type": "string", "enum": ["SingleStream", "Offline"]},
+    "timestamp_utc": {"type": "string"},
+    "system_under_test": {
+      "type": "object",
+      "required": ["gpu", "gpu_arch", "accelerator_count"],
+      "properties": {
+        "gpu": {"type": "string"},
+        "gpu_arch": {"type": "string"},
+        "accelerator_count": {"type": "integer", "minimum": 1},
+        "host": {"type": "string"}
+      }
+    },
+    "workload": {
+      "type": "object",
+      "required": ["model_name", "precision", "batch_size"],
+      "properties": {
+        "model_name": {"type": "string"},
+        "params_b": {"type": ["number", "null"]},
+        "precision": {"type": "string", "enum": ["FP16", "NF4", "INT8", "Q4_0"]},
+        "batch_size": {"type": "integer", "minimum": 1},
+        "context_length": {"type": "integer"},
+        "decoding": {"type": "string", "enum": ["greedy", "sampling"], "description": "decode strategy. Protocol v1.1 core is greedy (do_sample=false); sampling decoding is a 4.8 MAY and must be labelled separately (tools/validate.py refuses it for v1.1-core)."}
+      }
+    },
+    "measurement": {
+      "type": "object",
+      "required": ["method", "sample_rate_hz"],
+      "properties": {
+        "method": {"type": "string"},
+        "sample_rate_hz": {"type": "number", "minimum": 0, "description": "ACHIEVED (not requested) NVML sample rate in Hz; may be fractional (the container declares the lower arm's achieved rate). Protocol v1.1 §4.1.2 requires >= 10 Hz; tools/validate.py enforces that floor, while the schema accepts the honest recorded value so a slow host yields a schema-valid, protocol-nonconformant report rather than a mislabelled schema failure."},
+        "window": {"type": "string", "enum": ["generation", "whole-process"], "description": "which slice of the run the reported energy integrates. Protocol v1.1/v1.2 core (4.4) is the generation window: model load, quantization and warm-up excluded."},
+        "window_class": {
+          "type": "string",
+          "enum": ["legacy-generation-window", "decode-only"],
+          "description": "Machine-readable measurement-window class (Protocol v1.2 §4.4). legacy-generation-window: the prompt prefill runs inside every measured iteration and its energy is included (the v1.1.0 anchors and r12-and-earlier container/quickstart assets). decode-only: the prompt is tiled or truncated to context_length and prefilled once per arm outside the sampler, then each iteration decodes from the cached KV prefix (current main, the pinned Colab notebook and schema-1.4-r13). The semantic validator requires every measured report to declare this field; reports without it are unclassified and must not be pooled with decode-only runs. A 2048-token decode-only run forms a separate comparability class from the legacy generation-window anchors."
+        },
+        "window_note": {"type": "string", "description": "human-readable statement of the window boundary; 4.4.2: the window definition MUST travel with every energy claim. The authoritative class is measurement.window_class, never this prose"},
+        "tokens_per_run": {"type": "integer", "description": "NEW tokens per SEQUENCE per decode iteration; with batch_size > 1 the run generates tokens_per_run x batch_size tokens per iteration (see tokens_per_run_note and tokens_generated)"},
+        "tokens_per_run_note": {"type": "string", "description": "emitted when batch_size > 1: clarifies per-sequence token semantics and that energy_per_token_mj is amortized over the batch total"},
+        "iterations": {"type": "integer", "description": "decode iterations within this run; NOT a count of independent trials"},
+        "warmup": {"type": "integer"},
+        "iterations_note": {"type": "string"}
+      }
+    },
+    "thermal": {
+      "type": "object",
+      "description": "(schema 1.3) Thermal state of the card during the run. Protocol v1.1 §4.6.1: the report MUST record this block. Honest failure states are valid: steady_state_reached=false or basis='unavailable' must be reported as such, never fabricated. The container emits this block on every path (measured or unavailable); on the measured path it also records the arm order (randomized by default, per 4.6.2) and the disclosure note. This block describes the primary arm; from schema 1.3-r10 the FP16 baseline arm's enforced cooldown is recorded in results.fp16_cooldown_s / fp16_cooldown_converged.",
+      "required": ["mode", "basis"],
+      "properties": {
+        "mode": {"type": "string", "enum": ["cold", "steady"]},
+        "basis": {"type": "string", "enum": ["measured", "unavailable"]},
+        "warmup_runs": {"type": "integer", "minimum": 0},
+        "cooldown_s": {"type": ["number", "null"], "description": "enforced cooldown before this arm, seconds (protocol 4.6.2). The container waits until the card returns to its pre-session idle reference, up to a cap; 0 records the honest fact that no wait was enforced; null on an unavailable path."},
+        "cooldown_converged": {"type": ["boolean", "null"], "description": "whether the enforced cooldown actually reached the idle reference before this arm. false = the wait timed out (recorded, not hidden); null when no enforced wait ran or on an unavailable path."},
+        "temperature_start_c": {"type": ["number", "null"]},
+        "temperature_steady_c": {"type": ["number", "null"]},
+        "temperature_end_c": {"type": ["number", "null"]},
+        "temperature_peak_c": {"type": ["number", "null"]},
+        "steady_state_reached": {"type": ["boolean", "null"]},
+        "arm_order": {"type": "string", "description": "order the precision arms ran in: 'randomized', 'counterbalanced', or a fixed-order disclosure (any value starting with 'fixed'). Protocol 4.6.2: a fixed order is a deviation that MUST be disclosed in thermal.note (tools/validate.py enforces the non-empty note)."},
+        "note": {"type": "string"}
+      }
+    },
+    "software": {
+      "type": "object",
+      "description": "Versions this run actually used. Quantization kernels change between bitsandbytes/transformers releases, so two reports are only directly comparable when these agree.",
+      "properties": {
+        "python": {"type": "string"},
+        "packages": {"type": "object", "additionalProperties": {"type": "string"}},
+        "torch_cuda": {"type": ["string", "null"]},
+        "nvidia_driver": {"type": "string"},
+        "reference_pins": {"type": "object", "additionalProperties": {"type": "string"}},
+        "matches_reference_pins": {"type": "boolean"},
+        "differs_from_reference_pins": {"type": "array", "items": {"type": "string"}},
+        "comparability_note": {"type": "string"}
+      }
+    },
+    "measurement_source": {"type": "string"},
+    "engine": {
+      "type": "object",
+      "description": "(schema 1.3-r6) Optional. Identity of the inference engine that generated the tokens. Absent means the reference implementation: Hugging Face Transformers + bitsandbytes as pinned in requirements.lock.txt, so every existing report stays valid unchanged. Cross-engine runs (engine.name other than 'transformers') are valid measurements but engine-relative: not directly comparable with the transformers reference curves and not eligible for the v1.1 qualified pool (tools/validate.py enforces this at --profile dataset-eligible). Registry and rules: docs/backends.md.",
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"type": "string", "description": "registry name: transformers, llama.cpp, vllm, tensorrt-llm (see docs/backends.md; plain string so an unregistered engine still records honestly)"},
+        "version": {"type": "string", "description": "engine version actually used, e.g. '4.46.3', 'b4325'"},
+        "backend": {"type": "string", "description": "execution target, e.g. cuda, cpu, rocm"},
+        "model_format": {"type": "string", "description": "honest artifact format, e.g. 'hf-safetensors', 'gguf-q4_k_m'. Never relabel a foreign format as workload.precision NF4/INT8: those mean bitsandbytes quantization in the transformers reference stack."},
+        "model_artifact": {
+          "type": "object",
+          "properties": {
+            "sha256": {"type": "string"},
+            "uri": {"type": "string"}
+          }
+        },
+        "tokenizer": {
+          "type": "object",
+          "properties": {
+            "source": {"type": "string", "description": "e.g. 'hf', 'embedded-gguf'"},
+            "verified_against_hf": {"type": "boolean", "description": "true when the engine's token counts reproduce the canonical HF tokenizer counts (acceptance A1, docs/backends.md)"}
+          }
+        },
+        "sync": {"type": "string", "description": "how completion of engine work is guaranteed before the power sampler stops, e.g. 'torch.cuda.synchronize', 'subprocess-join'"}
+      }
+    },
+    "results": {
+      "type": "object",
+      "required": ["energy_per_token_mj", "basis"],
+      "properties": {
+        "total_energy_joules": {"type": ["number", "null"]},
+        "tokens_generated": {"type": ["integer", "null"]},
+        "energy_per_token_mj": {"type": ["number", "null"], "description": "millijoules per generated token (== J per 1k tokens)"},
+        "fp16_energy_per_token_mj": {"type": ["number", "null"]},
+        "vs_fp16_energy_pct": {"type": ["number", "null"], "description": "signed % vs FP16; negative = quantization saves energy"},
+        "avg_power_watts": {"type": ["number", "null"]},
+        "throughput_tokens_per_s": {"type": ["number", "null"]},
+        "fp16_avg_power_watts": {"type": ["number", "null"], "description": "Optional (schema 1.3, added 2026-12): mean GPU-package power of the FP16 baseline arm measured in the same run. Together with fp16_throughput_tokens_per_s it lets vs_fp16_energy_pct be re-derived as (avg_power_watts / fp16_avg_power_watts) * (fp16_throughput_tokens_per_s / throughput_tokens_per_s) - 1, i.e. separates the power and throughput contributions. Absent on reports written before this field existed; absence is not an error."},
+        "fp16_throughput_tokens_per_s": {"type": ["number", "null"], "description": "Optional (schema 1.3, added 2026-12): decode throughput of the FP16 baseline arm measured in the same run. See fp16_avg_power_watts for the decomposition identity; absent on older reports."},
+        "fp16_cooldown_s": {"type": ["number", "null"], "description": "Optional (schema 1.3, added 2026-12): the enforced cooldown's actual wait before the FP16 baseline arm (protocol 4.6.2). thermal.cooldown_s covers the primary arm; together they make the per-arm record complete. Absent on reports written before this field existed."},
+        "fp16_cooldown_converged": {"type": ["boolean", "null"], "description": "Optional (schema 1.3, added 2026-12): whether the FP16 baseline arm's enforced cooldown returned the card to its idle reference. false = the wait timed out (recorded, not hidden); absent on older reports."},
+        "basis": {"type": "string", "enum": ["measured", "interpolated", "extrapolated", "unavailable"]},
+        "note": {"type": "string"}
+      }
+    },
+    "quality": {
+      "type": "object",
+      "description": "Optional (schema 1.1+). Perplexity of this run's model on a fixed text, scored after the power sampler stopped so it does not enter the energy figure. Only delta_vs_fp16_pct is comparable across runs, and only between runs whose corpus.sha256 agrees.",
+      "required": ["metric", "basis"],
+      "properties": {
+        "metric": {"type": "string", "enum": ["perplexity"]},
+        "basis": {"type": "string", "enum": ["measured", "unavailable"]},
+        "value": {"type": ["number", "null"], "description": "perplexity on this corpus with this tokenizer; NOT comparable with published WikiText numbers"},
+        "fp16_value": {"type": ["number", "null"]},
+        "delta_vs_fp16_pct": {"type": ["number", "null"], "description": "signed % vs the FP16 baseline measured in the same run; positive = quantization made the model worse"},
+        "mean_nll": {"type": ["number", "null"]},
+        "tokens_evaluated": {"type": ["integer", "null"]},
+        "windows": {"type": ["integer", "null"]},
+        "seq_len": {"type": ["integer", "null"]},
+        "corpus": {
+          "type": ["object", "null"],
+          "properties": {
+            "name": {"type": "string"},
+            "bytes": {"type": "integer"},
+            "sha256": {"type": "string"}
+          }
+        },
+        "error": {"type": "string"},
+        "delta_note": {"type": "string"},
+        "note": {"type": "string"}
+      }
+    },
+    "power_trace": {
+      "type": "object",
+      "description": "Optional (schema 1.3+). Raw NVML power samples of the whole run, dumped to sidecar CSV files (one per measured run: primary + optional FP16 baseline). The trace starts BEFORE the model is loaded, so the measurement window can be re-cut post hoc; the reported energy is unchanged by this option.",
+      "required": ["format", "sample_rate_hz", "window", "files"],
+      "properties": {
+        "format": {"type": "string"},
+        "columns": {"type": "array", "items": {"type": "string"}},
+        "sample_rate_hz": {"type": "number", "minimum": 0, "description": "ACHIEVED sampling rate of this stream in Hz; may be fractional. The protocol floor (>= 10 Hz) is enforced by tools/validate.py against the sidecar timestamps."},
+        "window": {"type": "string"},
+        "window_note": {"type": "string"},
+        "l0_revision": {
+          "type": "string",
+          "enum": ["1.3-r7"],
+          "description": "Machine-readable production stamp for the L0 verifiability extension. Present = this report was produced by a container that computes sha256/bytes/sample_window/integral on every sidecar file, so a MISSING digest is a defect, not a pre-L0 record. Absent = pre-r7 record (digests optional and unchecked)."
+        },
+        "note": {"type": "string"},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["role", "file", "samples"],
+            "properties": {
+              "role": {"type": "string", "enum": ["primary", "fp16_baseline"]},
+              "precision": {"type": "string"},
+              "stream": {
+                "type": "string",
+                "enum": ["whole_run", "measure_window"],
+                "description": "Which sampler stream this file holds. whole_run: the long-running tracer from before model load (context for post-hoc window re-cuts; carries phase markers but no integral claim — it is a second, unsynchronized stream paced at the same nominal rate). measure_window: the dedicated generation-window sampler's own samples — the exact stream total_energy_joules was computed from; sha256/window/integral on such a file re-derive the reported headline. Absent on pre-L0 records (treated as whole_run)."
+              },
+              "file": {"type": "string"},
+              "samples": {"type": "integer", "minimum": 0},
+              "dropped_samples": {"type": "integer", "minimum": 0},
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$",
+                "description": "sha256 of the sidecar CSV file as written on disk. Present on schema 1.3 records produced after the L0 verifiability extension (1.3-r7); older records omit it."
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Size of the sidecar CSV file in bytes. A size mismatch means a truncated or padded download; a digest mismatch at equal size means a tampered file. Present on 1.3-r7+ records only."
+              },
+              "sample_window": {
+                "type": "object",
+                "description": "Indices of the measurement window within this file's sample sequence, so the window can be re-cut without re-running. Semantics (normative): indices are 0-based DATA rows — sample 0 is the first row after the CSV header, header lines are never counted; first_sample and last_sample are both inclusive; on stream=measure_window files the whole file is the window (first_sample=0, last_sample=samples-1).",
+                "required": ["first_sample", "last_sample"],
+                "properties": {
+                  "first_sample": {"type": "integer", "minimum": 0},
+                  "last_sample": {"type": "integer", "minimum": 0}
+                }
+              },
+              "integral": {
+                "type": "object",
+                "description": "Trapezoidal integral of the in-window samples, recomputed from the CSV as written on disk (not from in-memory floats), so any reader holding the CSV re-derives the same number. The algorithm is identified by the machine-readable rule tag (trapezoid-csv-v1: per-pair dt from the CSV timestamps, trapezoid over consecutive in-window samples, no endpoint interpolation, no left/right Riemann shortcut); the prose restatement lives in `note` and is informative, not normative.",
+                "required": ["rule", "value"],
+                "properties": {
+                  "rule": {"type": "string", "enum": ["trapezoid-csv-v1"]},
+                  "value": {"type": "number", "minimum": 0},
+                  "unit": {"type": "string", "const": "joules"},
+                  "note": {"type": "string"}
+                }
+              },
+              "phases": {
+                "type": "object",
+                "description": "Phase boundaries in seconds on this file's trace clock: trace_start_s, load_start_s, model_ready_s, warmup_end_s, measure_start_s, measure_end_s, optionally quality_start_s/quality_end_s, trace_end_s. The reported energy integrates only [measure_start_s, measure_end_s].",
+                "additionalProperties": {"type": "number", "minimum": 0}
+              }
+            }
+          }
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "code_commit": {"type": "string", "minLength": 1},
+        "image": {"type": "string", "minLength": 1},
+        "dataset_doi": {
+          "type": "string",
+          "description": "DOI of the main EcoCompute benchmark dataset this report is compared with / pooled into (currently v1.2.0, 10.5281/zenodo.24709376)."
+        },
+        "reference_values_doi": {
+          "type": "string",
+          "description": "DOI of the archived rows the no-GPU reference curves are built from (v1.1.0 seed rows, 10.5281/zenodo.19647290) — named separately so a fallback report never implies it is a fresh measurement."
+        }
+      }
+    },
+    "trademark_notice": {"type": "string"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"schema_version": {"enum": ["ecocompute-energy/1.3", "ecocompute-energy/1.4"]}}},
+      "then": {
+        "required": ["software"],
+        "properties": {
+          "workload": {"required": ["model_name", "precision", "batch_size", "context_length"]},
+          "measurement": {"required": ["method", "sample_rate_hz", "tokens_per_run", "iterations", "warmup"]}
+        }
+      }
+    }
+  ]
+}
