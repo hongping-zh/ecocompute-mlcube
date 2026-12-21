@@ -12,3 +12,9 @@ quality/eval_text.txt text eol=lf
 # A CRLF checkout (core.autocrlf on Windows) would silently break every
 # recorded digest. Force LF everywhere.
 *.csv text eol=lf
+
+# PyPI package bundle: LF copies of repo sources, checked byte-for-byte by
+# pypi/sync_bundle.py --check (CI: pypi-package job).
+pypi/src/ecocompute/_bundle/** text eol=lf
+pypi/LICENSE text eol=lf
+pypi/NOTICE text eol=lf
