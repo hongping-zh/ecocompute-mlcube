@@ -51,7 +51,7 @@ python tools/demo.py
 
 The same package carries `ecocompute validate REPORT` (the Protocol v1.2 verdict ladder) and `ecocompute doctor` (or `python tools/doctor.py` in a checkout) — the plain-language prerequisite check before a real measurement. It tells you exactly why a measurement cannot run yet, with fixable messages ("NVML bindings not installed — `pip install nvidia-ml-py`", "MIG is enabled — samples are per MIG instance, not comparable with whole-GPU runs").
 
-Ready to measure on your own GPU? [3-command quickstart](#quick-start--3-commands) · [free Colab T4](https://colab.research.google.com/github/hongping-zh/quant-energy/blob/site-2026-12-19b/notebooks/ecocompute-measure.ipynb) (directional only — free-T4 runs record `cooldown_converged: false`, see the note above).
+Ready to measure on your own GPU? [3-command quickstart](#quick-start--3-commands) · [free Colab T4](https://colab.research.google.com/github/hongping-zh/quant-energy/blob/main/notebooks/ecocompute-measure.ipynb) (directional only — free-T4 runs record `cooldown_converged: false`, see the note above).
 
 ---
 
