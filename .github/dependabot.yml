@@ -9,6 +9,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # Dockerfile.cpu: python:3.10-slim is the minimum-supported-Python floor
+      # (requires-python >=3.10, also run by CI); it moves with requires-python
+      # and the CI matrix, not on a weekly tick.
+      - dependency-name: "python"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
