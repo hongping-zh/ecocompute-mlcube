@@ -63,8 +63,11 @@ jobs:
         run: |
           python -m venv /tmp/wheel-venv
           /tmp/wheel-venv/bin/pip install -q --upgrade pip
-          /tmp/wheel-venv/bin/pip install --no-cache-dir dist-pypi/ecocompute-*.whl
+          /tmp/wheel-venv/bin/pip install --no-cache-dir dist-pypi/ecocompute_mlcube-*.whl
           test "$(/tmp/wheel-venv/bin/ecocompute --version)" = \
+               "ecocompute $(/tmp/wheel-venv/bin/python -c 'import ecocompute; print(ecocompute.__version__)')"
+          # The distribution is ecocompute-mlcube; the alias script must exist too.
+          test "$(/tmp/wheel-venv/bin/ecocompute-mlcube --version)" = \
                "ecocompute $(/tmp/wheel-venv/bin/python -c 'import ecocompute; print(ecocompute.__version__)')"
           /tmp/wheel-venv/bin/ecocompute demo
           /tmp/wheel-venv/bin/python -m ecocompute demo > /dev/null
@@ -96,8 +99,9 @@ jobs:
         run: |
           python -m venv /tmp/sdist-venv
           /tmp/sdist-venv/bin/pip install -q --upgrade pip
-          /tmp/sdist-venv/bin/pip install --no-cache-dir dist-pypi/ecocompute-*.tar.gz
+          /tmp/sdist-venv/bin/pip install --no-cache-dir dist-pypi/ecocompute_mlcube-*.tar.gz
           /tmp/sdist-venv/bin/ecocompute demo
+          /tmp/sdist-venv/bin/ecocompute-mlcube demo > /dev/null
 
   release-pins:
     name: release pins agree

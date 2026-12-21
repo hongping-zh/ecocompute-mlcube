@@ -1,4 +1,4 @@
-"""Console entry point for the ``ecocompute`` PyPI package.
+"""Console entry point for the ``ecocompute-mlcube`` PyPI distribution.
 
 The three subcommands wrap the repository scripts shipped unmodified under
 ``_bundle/tools/``: ``demo``, ``validate`` and ``doctor``. Each keeps its own

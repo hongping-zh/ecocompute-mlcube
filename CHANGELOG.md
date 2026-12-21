@@ -13,21 +13,23 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
-## PyPI package `ecocompute` 1.0.0 (2026-12-21) — packaging only, no runtime change
+## PyPI package `ecocompute-mlcube` 1.0.0 (2026-12-21) — packaging only, no runtime change
 
-`pipx run ecocompute demo` now runs the 30-second verification demo with no
-clone and no dependencies (Python 3.10+). The new `pypi/` source tree publishes
-`ecocompute` 1.0.0 on PyPI: one console script with `demo`, `validate` and
-`doctor` subcommands wrapping `tools/demo.py`, `tools/validate.py` and
-`tools/doctor.py`; the schema and the two trace examples are bundled
-byte-identical (sync-checked by `pypi/sync_bundle.py --check`);
-`tools/demo.py` and `tools/doctor.py` closing hints now also name the PyPI
-invocation; README's 30-second demo leads with `pipx run ecocompute demo`.
-**No runtime change**: `tools/validate.py` (`db0763af…`), the schema
-(`026f2ca8…`) and the container image digest are untouched, and the pytest
-suite stays at 366 tests. CI gains a `pypi-package` job: bundle-sync,
-metadata and CLI checks (`pypi/check_package.py`), sdist + wheel build,
-`twine check`, and clean-venv installs of both wheel and sdist.
+`pipx run ecocompute-mlcube demo` now runs the 30-second verification demo with
+no clone and no dependencies (Python 3.10+). The new `pypi/` source tree
+publishes `ecocompute-mlcube` 1.0.0 on PyPI (PyPI rejects the bare name
+`ecocompute` as too similar to the unrelated existing project `eco-compute`):
+the distribution installs the console script `ecocompute` (plus the
+`ecocompute-mlcube` alias) with `demo`, `validate` and `doctor` subcommands
+wrapping `tools/demo.py`, `tools/validate.py` and `tools/doctor.py`; the schema
+and the two trace examples are bundled byte-identical (sync-checked by
+`pypi/sync_bundle.py --check`); `tools/demo.py` and `tools/doctor.py` closing
+hints now also name the PyPI invocation; README's 30-second demo leads with
+`pipx run ecocompute-mlcube demo`. **No runtime change**: `tools/validate.py`
+(`db0763af…`), the schema (`026f2ca8…`) and the container image digest are
+untouched, and the pytest suite stays at 366 tests. CI gains a `pypi-package`
+job: bundle-sync, metadata and CLI checks (`pypi/check_package.py`), sdist +
+wheel build, `twine check`, and clean-venv installs of both wheel and sdist.
 
 ## Protocol v1.2 archived (2026-12-19) — docs-only, no runtime change
 

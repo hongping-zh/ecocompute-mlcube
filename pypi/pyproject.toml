@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ecocompute"
+name = "ecocompute-mlcube"
 dynamic = ["version"]
 description = "EcoCompute command line: 30-second CPU demo, Protocol v1.2 report validator, measurement-prerequisite doctor"
 readme = "README.md"
@@ -43,6 +43,7 @@ jsonschema = ["jsonschema>=4.0"]
 
 [project.scripts]
 ecocompute = "ecocompute.cli:main"
+ecocompute-mlcube = "ecocompute.cli:main"
 
 [project.urls]
 Homepage = "https://quantenergy.tech/"

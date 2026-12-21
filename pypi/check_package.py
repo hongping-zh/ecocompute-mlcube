@@ -93,15 +93,17 @@ def check_metadata() -> None:
     version = _package_version()
     cff = (REPO / "CITATION.cff").read_text(encoding="utf-8")
 
-    check("project name is ecocompute", project.get("name") == "ecocompute")
+    check("project name is ecocompute-mlcube",
+          project.get("name") == "ecocompute-mlcube")
     check("version is read from ecocompute.__version__",
           tool.get("dynamic", {}).get("version", {}).get("attr")
           == "ecocompute.__version__")
     check(f"package version {version!r} matches CITATION.cff",
           bool(version) and f'version: "{version}"' in cff)
-    check("console script ecocompute = ecocompute.cli:main",
-          (project.get("scripts") or {}).get("ecocompute")
-          == "ecocompute.cli:main")
+    scripts = project.get("scripts") or {}
+    check("console scripts ecocompute + ecocompute-mlcube = ecocompute.cli:main",
+          scripts.get("ecocompute") == "ecocompute.cli:main"
+          and scripts.get("ecocompute-mlcube") == "ecocompute.cli:main")
     check("requires-python >= 3.10",
           project.get("requires-python") == ">=3.10")
     check("no runtime dependencies (pipx run is a one-package install)",

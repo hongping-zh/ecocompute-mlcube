@@ -1,4 +1,4 @@
-# ecocompute
+# ecocompute-mlcube
 
 Command-line tools from [EcoCompute](https://github.com/hongping-zh/ecocompute-mlcube) —
 an open, reproducible measurement of whether quantization actually saves energy
@@ -12,7 +12,15 @@ no Docker, no model download. Python 3.10+; **no runtime dependencies**.
 ## Quick start
 
 ```bash
-pipx run ecocompute demo     # or: uvx ecocompute demo — or: pip install ecocompute
+pipx run ecocompute-mlcube demo     # or: uvx ecocompute-mlcube demo — or: pip install ecocompute-mlcube
+```
+
+The distribution is named `ecocompute-mlcube` because PyPI rejects the bare name
+`ecocompute` as too similar to the unrelated existing project `eco-compute`. The
+installed command is `ecocompute` (with `ecocompute-mlcube` as an alias):
+
+```bash
+ecocompute demo
 ```
 
 `demo` runs the validator over two example reports shipped inside this package —
@@ -81,7 +89,7 @@ matches `jsonschema` on the shipped schema). To grade with the `jsonschema`
 package instead:
 
 ```bash
-pip install "ecocompute[jsonschema]"
+pip install "ecocompute-mlcube[jsonschema]"
 ```
 
 ## Links

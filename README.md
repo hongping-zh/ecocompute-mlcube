@@ -6,7 +6,7 @@
 Then measure on your own GPU: [3-command quickstart](#quick-start--3-commands) · [free Colab T4](https://colab.research.google.com/github/hongping-zh/quant-energy/blob/site-2026-12-19b/notebooks/ecocompute-measure.ipynb)
 
 [![CI](https://github.com/hongping-zh/ecocompute-mlcube/actions/workflows/ci.yml/badge.svg)](https://github.com/hongping-zh/ecocompute-mlcube/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/ecocompute.svg)](https://pypi.org/project/ecocompute/)
+[![PyPI](https://img.shields.io/pypi/v/ecocompute-mlcube.svg)](https://pypi.org/project/ecocompute-mlcube/)
 [![Release](https://img.shields.io/github/v/release/hongping-zh/ecocompute-mlcube)](https://github.com/hongping-zh/ecocompute-mlcube/releases/latest)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23974825.svg)](https://doi.org/10.5281/zenodo.23974825)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
@@ -35,8 +35,10 @@ Challenges "quantize everything = green" with real measurements — see [What we
 CPU only, no GPU, no Docker, no model download. Python 3.10+ is the only requirement — the same tools are on PyPI, so there is nothing to clone:
 
 ```bash
-pipx run ecocompute demo     # or: uvx ecocompute demo — or: pip install ecocompute
+pipx run ecocompute-mlcube demo     # or: uvx ecocompute-mlcube demo — or: pip install ecocompute-mlcube
 ```
+
+(The PyPI distribution is `ecocompute-mlcube`; the installed command is `ecocompute`, with `ecocompute-mlcube` as an alias.)
 
 Prefer a checkout? From a clone of this repo (`jsonschema` optional — a bundled stdlib checker covers the shipped schema):
 
