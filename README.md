@@ -1,25 +1,22 @@
 # Does quantization actually save energy? Measure it on your GPU.
 
-**EcoCompute** is an open-source [MLCube](https://mlcommons.org/en/mlcube/) container plus 360+ measured configurations across 4 GPU architectures (Turing, Ampere, Ada, Blackwell; mostly n = 2, direct NVML). Run it in 3 commands — or on a free Colab T4, no local GPU needed — and see where YOUR measurement falls on the published crossover curve.
+**EcoCompute** is an open-source [MLCube](https://mlcommons.org/en/mlcube/) container plus 360+ measured configurations across 4 GPU architectures (Turing, Ampere, Ada, Blackwell; mostly n = 2, direct NVML). See where YOUR measurement falls on the published crossover curve — or verify a shipped record in 30 seconds on CPU.
 
-**[▶ Run in Colab (free T4)](https://colab.research.google.com/github/hongping-zh/quant-energy/blob/main/notebooks/ecocompute-measure.ipynb)** ·
-**[3-command GPU run →](#quick-start--3-commands)** ·
-**[Read the evidence →](#what-we-found)**
-
-> **Free Colab T4 caveat (§4.6.2):** the forced cooldown before the second arm falls short of the protocol’s idle target on a free T4 — once the CUDA context is active the card idles at about 27 W — so the report is written and `schema-valid` but records `cooldown_converged: false` and is **not protocol-conformant**. Session-to-session throughput on the same card varies by roughly 5%, so treat free-T4 numbers as directional only. Background: [27 watts on an empty T4](https://quantenergy.tech/blog/cooldown-line-27-watts.html) · verification record [#50](https://github.com/hongping-zh/ecocompute-mlcube/issues/50).
+**[▶ Try the 30-second CPU demo — no GPU needed](#30-second-demo--no-gpu)**  
+Then measure on your own GPU: [3-command quickstart](#quick-start--3-commands) · [free Colab T4](https://colab.research.google.com/github/hongping-zh/quant-energy/blob/site-2026-12-19b/notebooks/ecocompute-measure.ipynb)
 
 [![CI](https://github.com/hongping-zh/ecocompute-mlcube/actions/workflows/ci.yml/badge.svg)](https://github.com/hongping-zh/ecocompute-mlcube/actions/workflows/ci.yml)
-[![Protocol](https://img.shields.io/badge/validator-protocol--conformant%20reachable-brightgreen)](https://github.com/hongping-zh/ecocompute-mlcube/issues/29)
 [![Release](https://img.shields.io/github/v/release/hongping-zh/ecocompute-mlcube)](https://github.com/hongping-zh/ecocompute-mlcube/releases/latest)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24709376.svg)](https://doi.org/10.5281/zenodo.24709376)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23974825.svg)](https://doi.org/10.5281/zenodo.23974825)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![HuggingFace](https://img.shields.io/badge/%F0%9F%A4%97%20HuggingFace-Dataset-yellow)](https://huggingface.co/datasets/hongpingzhang/ecocompute-energy-efficiency)
+
+> **Free Colab T4 note (§4.6.2):** on a free T4 the forced cooldown before the second arm cannot reach the protocol’s idle target — once the CUDA context is active the card idles at about 27 W — so a T4 report is written and `schema-valid`, records `cooldown_converged: false`, and stays below `protocol-conformant`. Session-to-session throughput on the same card also varies by roughly 5%, so treat free-T4 numbers as directional only. Background: [27 watts on an empty T4](https://quantenergy.tech/blog/cooldown-line-27-watts.html) · verification record [#50](https://github.com/hongping-zh/ecocompute-mlcube/issues/50).
 
 **Proof, not promises:**
 ✅ [3 external contributors · 7 runs — external observations on RTX 3050 Ti, V100S and A800, including the first decode-only-layer replication](#acknowledgments) ·
 ✅ [Listed in the GSF awesome-green-software curated list (AI — Energy)](https://github.com/Green-Software-Foundation/awesome-green-software) ·
 ✅ [Findings reflected in the Hugging Face Optimum docs](https://huggingface.co/docs/optimum/concept_guides/quantization) (based on dataset v1.1.0) ·
+✅ [Dataset on Hugging Face](https://huggingface.co/datasets/hongpingzhang/ecocompute-energy-efficiency) ·
 ✅ [Schema lineage from the public MLCommons discussion (#2558)](https://github.com/mlcommons/inference/issues/2558)
 
 ![The quantization energy crossover curve](assets/crossover_curve.png)
@@ -27,6 +24,24 @@
 *NF4 / INT8 / FP8 energy per token relative to FP16 at batch size 1, measured across 4 GPU architectures. Curves above the dashed baseline mean quantization **costs** energy — the crossover where they drop below it moves with model size, hardware, and library version. Data: [EcoCompute Benchmark Dataset v1.2.0](https://doi.org/10.5281/zenodo.24709376).*
 
 Challenges "quantize everything = green" with real measurements — see [What we found](#what-we-found).
+
+⭐ **If this saves you a quantization mistake — or catches one — [star the repo](https://github.com/hongping-zh/ecocompute-mlcube).** Stars are how the next person finds it.
+
+---
+
+## 30-second demo — no GPU
+
+CPU only, from a clone of this repo. Python 3.10+ and `jsonschema` (`pip install jsonschema`) are the only requirements — no GPU, no Docker, no model download:
+
+```bash
+git clone --depth 1 https://github.com/hongping-zh/ecocompute-mlcube
+cd ecocompute-mlcube
+python tools/demo.py
+```
+
+`demo` runs the validator over the two shipped example reports and shows the §4.7.5/§4.7.6 re-computation clauses firing on exactly the tampered one — the same recomputation the paper's Section 3.8 performs on archived records.
+
+`python tools/doctor.py` (same prerequisites) is the plain-language prerequisite check before a real measurement. It tells you exactly why a measurement cannot run yet, with fixable messages ("NVML bindings not installed — `pip install nvidia-ml-py`", "MIG is enabled — samples are per MIG instance, not comparable with whole-GPU runs").
 
 ---
 
@@ -38,9 +53,7 @@ A **supplemental energy-methodology container** for LLM inference. It measures t
 
 Every report the CLI emits is machine-checked against the EcoCompute Protocol v1.2 (archived on Zenodo, DOI `10.5281/zenodo.25410365`) (`tools/validate.py`, verdict ladder: `schema-valid` → `protocol-conformant` → `dataset-eligible`; the validator's core profile keeps the compatibility name `v1.1-core` and checks every Protocol v1.1 MUST plus the Protocol v1.2 additions — see [REVIEWING.md](REVIEWING.md#profile-names-versus-version-numbers)). Since [#29](https://github.com/hongping-zh/ecocompute-mlcube/issues/29) the container's own measured reports reach `protocol-conformant` — the validator's rules and the tool's output are in lockstep. Protocol conformance is reserved for measured reports: `results.basis: "measured"` and `measurement_source: "direct-nvml"` require each other, and the 4.2 / 4.7.7 arithmetic checks stay on whenever their fields are present, regardless of the declared `basis`. That lockstep is an author self-test, not an independent verification — the same validator, by the same author, checks our reports and yours; an independently implemented checker is the follow-up that would tell them apart (see [TECHNICAL.md](TECHNICAL.md), "Certificates, not proofs"). A reusable [GitHub Action](.github/actions/validate-report/action.yml) wraps the same check for replication repos: three lines in your workflow validate `energy.json`, no Docker and no GPU required.
 
-![The differential power bench](assets/bench.png)
-
-*The differential method in one picture: an [interactive isometric diagram](https://quantenergy.tech/bench/) — two measurement arms, a chart recorder plotting live power. The demo session is illustrative of a 7B-class run on RTX 4090, calibrated to the measured ada / NF4 / 7.0B grid cell (-33.7%, n=2; a byte snapshot of the site's matrix ships in `data/coverage_matrix.csv`, so the cells recompute offline): right of the RTX 4090's fitted ≈2.7B NF4 crossover, where NF4 saves energy (the pooled Ada ≈3.7B is a class average — the RTX 4090D does not cross within its measured 0.5–3B range). Left of the crossover the same comparison costs energy (the 1.1B cell reads +18.4%) — that size-dependent flip is the "What we found" finding below. The interactive page is one self-contained file, works offline.*
+The differential method in one picture: [interactive isometric diagram](https://quantenergy.tech/bench/) — two measurement arms and a chart recorder plotting live power (self-contained page, works offline).
 
 ---
 
@@ -75,18 +88,7 @@ bash quickstart.sh
 
 **Time:** ~57 minutes first run (image and model downloads), several minutes on repeat runs with warm caches — two measured arms, each preceded by an enforced cooldown of up to 240 s (no downloads).
 
-**No GPU handy? Two commands work anywhere (CPU only, from a clone of this repo):**
-
-```bash
-# Prerequisites check in plain language: GPU, NVML, MIG, VRAM, Docker, model cache
-python tools/doctor.py
-
-# The verification story in seconds: recompute a shipped record's digest and
-# integral, and watch the tampered one get caught
-python tools/demo.py
-```
-
-`doctor` tells you exactly why a measurement cannot run yet, with fixable messages ("NVML bindings not installed — `pip install nvidia-ml-py`", "MIG is enabled — samples are per MIG instance, not comparable with whole-GPU runs"); `demo` runs the validator over the two shipped example reports and shows the §4.7.5/§4.7.6 re-computation clauses firing on exactly the tampered one — the same recomputation the paper's Section 3.8 performs on archived records.
+No GPU handy? Start with the [30-second CPU demo](#30-second-demo--no-gpu).
 
 👉 **[Full quickstart guide →](QUICKSTART.md)**
 
@@ -215,7 +217,22 @@ Ask **Watt** — a WorkBuddy expert built on the same measured dataset this cont
 
 ---
 
-> ⭐ **If this saved you from a quantization mistake — or caught one you nearly shipped — star it.** Stars are how the next person finds it.
+## Citation
+
+If you use EcoCompute in your work, cite the software ([CITATION.cff](CITATION.cff)) and the dataset you compare against:
+
+```bibtex
+@software{zhang2026ecocompute,
+  author  = {Zhang, Hongping and Sah, Amarjith},
+  title   = {EcoCompute MLCube: a reproducible energy-measurement container for quantized LLM inference},
+  version = {1.0.0},
+  year    = {2026},
+  doi     = {10.5281/zenodo.25402564},
+  url     = {https://github.com/hongping-zh/ecocompute-mlcube}
+}
+```
+
+Dataset: *EcoCompute Benchmark Dataset v1.2.0*, DOI `10.5281/zenodo.24709376` · Protocol: *EcoCompute Protocol v1.2*, DOI `10.5281/zenodo.25410365`. More records in [Provenance](#provenance).
 
 ## License
 
