@@ -7,7 +7,9 @@
      floor, no runtime dependencies, version == ecocompute.__version__ ==
      CITATION.cff, package-data covers every bundled file;
   3. the CLI works from the source tree via `python -m ecocompute`
-     (version, help, demo, validate exit codes, doctor, usage errors).
+     (version, help, demo, validate exit codes, doctor, usage errors);
+  4. docs name the same distribution as pyproject.toml (badge, pipx command)
+     and tools/demo.py's docstring does not call jsonschema a hard dependency.
 
 CI runs this before building pypi/; locally: `python pypi/check_package.py`.
 Python 3.10 needs `pip install tomli` (3.11+ has tomllib).
@@ -177,11 +179,32 @@ def check_cli() -> None:
           codes == [64] * 5, str(codes))
 
 
+def check_docs() -> None:
+    name = ""
+    if tomllib is not None:
+        meta = tomllib.loads((HERE / "pyproject.toml").read_text(encoding="utf-8"))
+        name = meta.get("project", {}).get("name", "")
+    pipx_cmd = f"pipx run {name} demo"
+    repo_readme = (REPO / "README.md").read_text(encoding="utf-8")
+    pkg_readme = (HERE / "README.md").read_text(encoding="utf-8")
+    check(f"README + pypi/README name the PyPI command ({pipx_cmd})",
+          bool(name) and pipx_cmd in repo_readme and pipx_cmd in pkg_readme)
+    check(f"README badge links pypi.org/project/{name}/",
+          bool(name) and f"pypi.org/project/{name}/" in repo_readme
+          and f"img.shields.io/pypi/v/{name}.svg" in repo_readme)
+    demo_head = (REPO / "tools" / "demo.py").read_text(encoding="utf-8")[:2000]
+    flat = " ".join(demo_head.split())
+    check("tools/demo.py docstring: jsonschema is optional, not a hard dependency",
+          "only dependency is jsonschema" not in flat
+          and "jsonschema is optional" in flat)
+
+
 def main() -> int:
     print("== pypi package checks (source tree, no build) ==")
     check_bundle()
     check_metadata()
     check_cli()
+    check_docs()
     if failures:
         print(f"\n{len(failures)} check(s) failed")
         for name in failures:
