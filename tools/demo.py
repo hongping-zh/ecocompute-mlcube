@@ -43,7 +43,7 @@ sys.path.insert(0, str(REPO / "tools"))
 import validate  # noqa: E402
 
 EXAMPLES = REPO / "examples"
-SCHEMA = json.loads(validate.DEFAULT_SCHEMA.read_text())
+SCHEMA = json.loads(validate.DEFAULT_SCHEMA.read_text(encoding="utf-8"))
 CASES = [
     ("accepted-trace", "intact sidecar: digest + re-integration quiet", False),
     ("rejected-tampered-trace", "tampered sidecar: 4.7.5/4.7.6 must fire", True),
@@ -57,7 +57,7 @@ def run_case(case_dir: Path, expect_tamper_detected: bool) -> tuple[bool, list[s
     structure schema; what differs is the sidecar re-computation), and
     the 4.7.5/4.7.6 clauses must be present exactly in the tampered one.
     """
-    report = json.loads((case_dir / "energy.json").read_text())
+    report = json.loads((case_dir / "energy.json").read_text(encoding="utf-8"))
     verdict, violations, _notes = validate.validate_report(
         report, SCHEMA, "v1.1-core", report_dir=case_dir)
 
