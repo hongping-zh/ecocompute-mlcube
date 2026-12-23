@@ -17,17 +17,19 @@ reproducible with the command given in the same bullet.
   under this repository. The underlying model version is not publicly
   documented by the vendor and is therefore not stated.
 - **Commit attribution (stated precisely because it is checkable).** The
-  generated commits were committed under three GitHub identities that all
-  belong to the corresponding author — `hongping-zh`, `yslolefollia` and
-  `marleighcayson6697`, all resolving to the same account email — and each
-  carries a `Co-Authored-By: Devin AI` trailer. **No commit in this repository
-  is authored by a bot account**; the only bot-authored commits are
-  `dependabot[bot]`, which is not generative AI. Verify with
+  generated commits were committed under three commit-author names that all
+  resolve to the same GitHub account (`hongping-zh`) via the same account
+  email — `hongping-zh`, `yslolefollia` and `marleighcayson6697` — and each
+  carries a `Co-Authored-By: Devin AI` trailer. Apart from six
+  `dependabot[bot]` dependency-bump commits (not generative AI), no commit
+  in this repository is authored by a bot account. Verify with
   `git log --format='%an <%ae>' | sort -u` and
   `git shortlog -sne --all`.
 - **Active period.** 2026-07-22 to 2026-08-21.
 - **Counts.** 14 pull requests, numbered #1–#14, all merged by the
-  corresponding author (`git log --format='%s' | grep 'Merge pull request #'`).
+  corresponding author (`git log --format='%s' | grep 'Merge pull request #'`
+  returns 21 merge commits; #1–#14 are the Devin PRs, the rest are later
+  human-reviewed contributions).
   **32 commits carry the `Co-Authored-By: Devin AI` trailer**; the trailer
   string appears on 38 commit-message lines, because 24 use the capitalised
   `Co-Authored-By:` form and 14 use the lower-case `Co-authored-by:` form.
@@ -66,6 +68,18 @@ replications.
 
 ## 2. Conversational AI chat assistants
 
+- **Local coding-helper commits (December 2026).** Four commits from the
+  `schema-1.4-r14` release-preparation window (2026-12-17: `7d4d35a`,
+  `9850f2a`, `fe831e1`, `0554d1d`) carry the author identity
+  `Coding Helper <coder@local>` — a local author name set by an AI
+  coding-assistant session (WorkBuddy, Tencent) operating a local clone,
+  with the corresponding author as committer; the identity is not a
+  GitHub account. The changes (the decode-loop off-by-one fix, the
+  prefetched-window-class warning, release-pin and digest integrity
+  enforcement, and a `run.sh` comment correction) were verified by the
+  full test suite, CI, and the release-pin checks before the `r14` tag
+  was cut. Verify with
+  `git log --format='%h %an <%ae> %s' | grep 'Coding Helper'`.
 - **Identification.** Products and model versions were not systematically
   logged and are therefore not stated.
 - **Active periods.** Design discussions throughout the project
@@ -118,7 +132,7 @@ replications.
   Hyderabad, India — is a co-author of the Zenodo software record
   (10.5281/zenodo.23974826) and of the thermal-state dataset
   (10.5281/zenodo.24046432), and contributed 10 commits to the repository
-  (under `amarjithkumar2007@gmail.com`): the AMD/ROCm detection and
+  (authored under his GitHub account, `@amarjithkumar2007-wq`): the AMD/ROCm detection and
   honest-fallback path, `context_length` applied and recorded in the
   measured inference path, and the mock-tested ROCm power/temperature
   telemetry sampler. He consented to being named as co-author on
