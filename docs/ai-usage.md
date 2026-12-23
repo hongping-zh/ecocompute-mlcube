@@ -21,8 +21,9 @@ reproducible with the command given in the same bullet.
   resolve to the same GitHub account (`hongping-zh`) via the same account
   email — `hongping-zh`, `yslolefollia` and `marleighcayson6697` — and each
   carries a `Co-Authored-By: Devin AI` trailer. Apart from six
-  `dependabot[bot]` dependency-bump commits (not generative AI), no commit
-  in this repository is authored by a bot account. Verify with
+  `dependabot[bot]` dependency-bump commits on `main` (not generative AI;
+  four more on unmerged `dependabot/*` branches appear under `--all`),
+  no commit in this repository is authored by a bot account. Verify with
   `git log --format='%an <%ae>' | sort -u` and
   `git shortlog -sne --all`.
 - **Active period.** 2026-07-22 to 2026-08-21.
@@ -66,7 +67,7 @@ originates from AI output. All scientific results come from GPU measurements
 (360+ configurations across four GPU architectures) and independent third-party
 replications.
 
-## 2. Conversational AI chat assistants
+## 2. Conversational AI and local coding-assistant sessions
 
 - **Local coding-helper commits (December 2026).** Four commits from the
   `schema-1.4-r14` release-preparation window (2026-12-17: `7d4d35a`,
@@ -78,10 +79,14 @@ replications.
   prefetched-window-class warning, release-pin and digest integrity
   enforcement, and a `run.sh` comment correction) were verified by the
   full test suite, CI, and the release-pin checks before the `r14` tag
-  was cut. Verify with
-  `git log --format='%h %an <%ae> %s' | grep 'Coding Helper'`.
-- **Identification.** Products and model versions were not systematically
-  logged and are therefore not stated.
+  was cut. Four further commits from the same sessions remain on
+  unmerged work branches (`b0-docs`, `b0-validator-batch0`,
+  `b1-schema-1-5`, `b2-protocol-version`; 2026-12-16/17); none is on
+  `main` or in any release. Verify with
+  `git log --format='%h %an <%ae> %s' | grep 'Coding Helper'`
+  (returns 4 on `main`, 8 with `--all`).
+- **Identification.** Other products and model versions were not
+  systematically logged and are therefore not stated.
 - **Active periods.** Design discussions throughout the project
   (2026-07 to 2026-11); documentation and manuscript drafting
   (2026-10 to 2026-11); collaboration on the first manuscript round
