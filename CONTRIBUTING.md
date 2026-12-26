@@ -141,7 +141,7 @@ into a clean venv. `tools/validate.py` and the schema are hash-pinned in
 
 #### Code style
 
-- Python 3.9+. The container image uses the version pinned in `requirements.lock.txt`.
+- Python 3.10+. The container image uses the version pinned in `requirements.lock.txt`.
 - Follow the existing code style in `entrypoint.py`. No formatter is enforced, but
   keep lines under 100 characters and use descriptive variable names.
 - Add tests for new functionality in `tests/`. Every PR must pass CI.
@@ -300,8 +300,8 @@ Meeting a threshold makes you *eligible*, never listed automatically: the
 maintainer will reach out to eligible contributors before each publication
 to confirm listing preferences, and a contributor who asks to stay at the
 acknowledgment level stays there — the request is honored as final. The
-worked example is @OliverYanghoo: three protocol-conformant V100S
-replications (#42–#44, 2026-11) met the data threshold, and he asked to
+worked example is @OliverYanghoo: three V100S replications (#42–#44, 2026-11;
+schema 1.3, legacy generation-window) met the data threshold, and he asked to
 remain acknowledged.
 
 Single-PR bug fixes, typo corrections, and exploratory submissions that do

@@ -67,21 +67,29 @@ ecocompute-mlcube/
 The report schema is defined in [`schema/energy.schema.json`](schema/energy.schema.json).
 
 **Core fields (always present):**
-- `total_energy_j` — joules for the measurement window
-- `tokens` — total tokens generated
-- `energy_per_token_mj` — millijoules per 1000 tokens
-- `avg_power_watts` — average power during decode
-- `throughput_tokens_per_s` — tokens per second
-- `vs_fp16_energy_pct` — energy delta vs FP16 baseline (negative = savings)
-- `basis` — `measured` / `interpolated` / `extrapolated`
+- `schema_version` — report format; `ecocompute-energy/1.4` for current runs
+- `protocol_version` — the Protocol the report claims (e.g. `ecocompute-protocol/1.2`); required for `decode-only` conformance
+- `benchmark` — `ecocompute-energy-methodology`
+- `scenario` — `SingleStream` (batch 1) or `Offline`; a nominal label, not a certified benchmark tier
+- `system_under_test` — `gpu`, `gpu_arch`, `accelerator_count`, `host`
+- `workload` — `model_name`, `params_b`, `precision`, `batch_size`, `decoding`, `context_length`
+- `measurement` — `method`, `sample_rate_hz`, `window`, `window_class` (`decode-only` / `legacy-generation-window`), `tokens_per_run`, `iterations`, `warmup`
 - `measurement_source` — `direct-nvml` / `ecocompute-dataset`
-- `software` — versions of python, torch, CUDA, driver, packages; `matches_reference_pins` boolean (compared against the reference image tier in `pin_matrix.json`)
+- `results.total_energy_joules` — joules for the measurement window
+- `results.tokens_generated` — total tokens generated (`tokens_per_run × iterations`)
+- `results.energy_per_token_mj` — millijoules per generated token (== J per 1000 tokens)
+- `results.avg_power_watts` — average power during decode
+- `results.throughput_tokens_per_s` — tokens per second
+- `results.basis` — `measured` / `interpolated` / `extrapolated`
+- `results.vs_fp16_energy_pct` — energy delta vs FP16 baseline (negative = savings)
+- `software` — `python`, `packages` (torch, transformers, bitsandbytes, …), `torch_cuda`, `nvidia_driver`, `reference_pins`; `matches_reference_pins` boolean (compared against the reference image tier in `pin_matrix.json`) and `differs_from_reference_pins`
 
-**Optional blocks (additive, schema 1.1+):**
-- `quality` — perplexity probe results (schema 1.1)
-- `power_trace` — sidecar file metadata (schema 1.3)
-- `thermal` — GPU temperature at measurement start/end/peak (schema 1.3-r5)
-- `engine` — inference engine identity (schema 1.3-r6)
+**Optional blocks (additive):**
+- `quality` — perplexity probe results: `metric`, `basis`, `value`, `fp16_value`, `delta_vs_fp16_pct`, `mean_nll`, `tokens_evaluated`, `windows`, `seq_len`, `corpus` (schema 1.1)
+- `power_trace` — sidecar file metadata: `files[]` entries with `role`, `precision`, `stream`, `samples`, `sha256`, `bytes`, `sample_window`, `integral` (schema 1.3; L0 digest/integral fields schema 1.3-r7)
+- `thermal` — `mode`, `basis`, `warmup_runs`, `cooldown_s`, `cooldown_converged`, `temperature_start_c` / `temperature_steady_c` / `temperature_end_c` / `temperature_peak_c`, `steady_state_reached`, `arm_order` (schema 1.3-r5)
+- `engine` — inference engine identity: `name`, `version`, `backend`, `model_format`, `model_artifact`, `tokenizer` (schema 1.3-r6)
+- `provenance` — `code_commit`, `image`, `dataset_doi`, `reference_values_doi`
 - `results.fp16_avg_power_watts` / `results.fp16_throughput_tokens_per_s` — the FP16 arm's own power and throughput, inside the `results` block next to the fields they check (schema 1.3, added 2026-12, optional). They make the headline checkable: `vs_fp16_energy_pct = (P_q / P_fp16) × (T_fp16 / T_q) − 1`. Reports written before the fields existed simply omit them.
 
 ---
@@ -125,73 +133,158 @@ cooldown_max_s: 240       # enforced cooldown to idle before every arm
 
 ## Output (energy.json)
 
-See [examples/energy.measured.illustrative.json](examples/energy.measured.illustrative.json) for a complete example.
-
-**Key sections:**
+See [examples/energy.measured.illustrative.json](examples/energy.measured.illustrative.json) for a synthetic complete example at `ecocompute-energy/1.4`. Below is an abridged excerpt of a real `decode-only` report — trial 1 of the archived A800 Qwen2.5-3B NF4 replication (DOI `10.5281/zenodo.25403148`); the FP16 baseline's sidecar entries and the long `*_note` prose are omitted:
 
 ```json
 {
-  "total_energy_j": 12.34,
-  "tokens": 2560,
-  "energy_per_token_mj": 4.82,
-  "avg_power_watts": 296,
-  "throughput_tokens_per_s": 155.9,
-  "vs_fp16_energy_pct": -61.9,
-  "basis": "measured",
-  "measurement_source": "direct-nvml",
-  "scenario": "SingleStream",
-  "scenario_note": "Not a certified benchmark; no LoadGen timing constraints",
+  "schema_version": "ecocompute-energy/1.4",
+  "protocol_version": "ecocompute-protocol/1.2",
+  "benchmark": "ecocompute-energy-methodology",
   "follows_mlcommons_energy_reporting_conventions": true,
   "certified_benchmark_result": false,
-  "software": {
-    "python": "3.12.3",
-    "torch": "2.13.0",
-    "cuda": "13.0",
-    "driver": "580.65.06",
-    "bitsandbytes": "0.43.3",
-    "matches_reference_pins": true,
-    "differs_from_reference_pins": []
+  "scenario": "SingleStream",
+  "scenario_note": "Nominal label derived from batch size (1 -> SingleStream, else Offline). This is NOT enforced by MLPerf LoadGen: ...",
+  "timestamp_utc": "2026-12-18T03:27:57.980565Z",
+  "system_under_test": {
+    "gpu": "NVIDIA A800-SXM4-80GB",
+    "gpu_arch": "ampere",
+    "accelerator_count": 1,
+    "host": "Linux-4.18.0-147.5.2.15.h1109.eulerosv2r10.x86_64-x86_64-with-glibc2.35"
   },
-  "quality": {
-    "perplexity_fp16": 7.3260,
-    "perplexity_quantized": 7.7364,
-    "delta_vs_fp16_pct": 5.60,
-    "tokens_scored": 10624,
-    "corpus_sha256": "abc123..."
+  "workload": {
+    "model_name": "Qwen/Qwen2.5-3B",
+    "params_b": 3.0,
+    "precision": "NF4",
+    "batch_size": 1,
+    "decoding": "greedy",
+    "context_length": 2048
   },
-  "power_trace": {
-    "files": ["power_trace_fp16.csv", "power_trace_nf4.csv"],
-    "samples": 1234,
-    "phase_markers": {
-      "load_start_s": 0.0,
-      "model_ready_s": 45.2,
-      "warmup_end_s": 48.1,
-      "measure_start_s": 48.2,
-      "measure_end_s": 64.5
-    }
+  "measurement": {
+    "method": "NVML on-device power sampling",
+    "sample_rate_hz": 14.809,
+    "window": "generation",
+    "window_class": "decode-only",
+    "window_note": "decode-only window: the prompt is prefilled once per arm before the sampler starts and each measured iteration decodes from that cached KV prefix - prefill, model load, quantization and warm-up excluded (protocol v1.2 4.4); idle power is not subtracted",
+    "tokens_per_run": 256,
+    "iterations": 10,
+    "warmup": 2
   },
   "thermal": {
     "mode": "cold",
     "basis": "measured",
     "warmup_runs": 2,
-    "cooldown_s": 38.0,
+    "cooldown_s": 2.0,
     "cooldown_converged": true,
-    "temperature_start_c": 27,
+    "temperature_start_c": 34,
     "temperature_steady_c": null,
-    "temperature_end_c": 31,
+    "temperature_end_c": 32,
     "temperature_peak_c": 34,
     "steady_state_reached": false,
-    "arm_order": "randomized",
-    "note": "Arm order: randomized (seed 1234): FP16 baseline first, then NF4. ..."
+    "arm_order": "randomized"
   },
-  "engine": {
-    "name": "transformers",
-    "version": "4.57.6",
-    "backend": "bitsandbytes",
-    "model_format": "safetensors",
-    "artifact_hash": "sha256:...",
-    "tokenizer_provenance": "huggingface-hub",
-    "sync_point": "2026-09-20T12:00:00Z"
+  "software": {
+    "python": "3.13.9",
+    "packages": {
+      "torch": "2.7.1",
+      "transformers": "4.57.6",
+      "bitsandbytes": "0.46.0",
+      "accelerate": "1.14.0",
+      "nvidia-ml-py": "13.610.43",
+      "sentencepiece": "0.2.2"
+    },
+    "torch_cuda": "12.6",
+    "nvidia_driver": "535.161.07",
+    "reference_pins": {
+      "transformers": "4.57.6",
+      "bitsandbytes": "0.43.3",
+      "accelerate": "1.14.0",
+      "nvidia-ml-py": "13.610.43",
+      "sentencepiece": "0.2.2"
+    },
+    "matches_reference_pins": false,
+    "differs_from_reference_pins": ["bitsandbytes 0.46.0 != 0.43.3"],
+    "comparability_note": "This run did not use the published pins; ..."
+  },
+  "provenance": {
+    "tool": "https://quantenergy.tech",
+    "dataset_doi": "10.5281/zenodo.24709376",
+    "reference_values_doi": "10.5281/zenodo.19647290",
+    "code": "https://github.com/hongping-zh/ecocompute-mlcube",
+    "code_commit": "unavailable",
+    "image": "unavailable"
+  },
+  "measurement_source": "direct-nvml",
+  "results": {
+    "total_energy_joules": 6662.38,
+    "tokens_generated": 2560,
+    "energy_per_token_mj": 2602.492,
+    "avg_power_watts": 79.8,
+    "throughput_tokens_per_s": 30.6,
+    "basis": "measured",
+    "fp16_energy_per_token_mj": 2977.943,
+    "fp16_avg_power_watts": 133.9,
+    "fp16_throughput_tokens_per_s": 44.9,
+    "vs_fp16_energy_pct": -12.6,
+    "fp16_cooldown_s": 0.0,
+    "fp16_cooldown_converged": true
+  },
+  "quality": {
+    "metric": "perplexity",
+    "basis": "measured",
+    "value": 5.8006,
+    "fp16_value": 4.5473,
+    "delta_vs_fp16_pct": 27.561,
+    "mean_nll": 1.757963,
+    "tokens_evaluated": 14123,
+    "windows": 14,
+    "seq_len": 1024,
+    "corpus": {
+      "name": "eval_text.txt",
+      "bytes": 60600,
+      "sha256": "22ac091a6383740d30f8e41ae144032c873c772db5e1c901112c1c330fdc5504"
+    }
+  },
+  "power_trace": {
+    "format": "csv",
+    "columns": ["t_s", "power_w"],
+    "sample_rate_hz": 14.809,
+    "window": "generation",
+    "l0_revision": "1.3-r7",
+    "files": [
+      {
+        "role": "primary",
+        "precision": "NF4",
+        "file": "power_trace_measure.csv",
+        "stream": "measure_window",
+        "samples": 1242,
+        "dropped_samples": 0,
+        "sha256": "f5e652545e264bbe518894f1c4c4f15abe59f52576f1592a291b3585e02b4f72",
+        "bytes": 17251,
+        "sample_window": { "first_sample": 0, "last_sample": 1241 },
+        "integral": { "rule": "trapezoid-csv-v1", "value": 6662.379847, "unit": "joules" }
+      },
+      {
+        "role": "primary",
+        "precision": "NF4",
+        "file": "power_trace.csv",
+        "stream": "whole_run",
+        "samples": 1532,
+        "dropped_samples": 0,
+        "sha256": "53e91252ba50b12b4218f0a720cb615f070f83a6c5d678a53b77fdd4a080bd83",
+        "bytes": 21427,
+        "phases": {
+          "trace_start_s": 0.0,
+          "load_start_s": 0.0,
+          "model_ready_s": 2.883,
+          "warmup_end_s": 20.054,
+          "measure_start_s": 20.054,
+          "measure_end_s": 103.596,
+          "quality_start_s": 103.604,
+          "quality_end_s": 104.497,
+          "trace_end_s": 104.498
+        }
+      }
+    ]
   }
 }
 ```
@@ -376,7 +469,7 @@ Energy on its own cannot say whether a quantization was worth taking: a format t
 
 ## The power-trace sidecar
 
-`energy.json` normally keeps only aggregates (`total_energy_j`, `avg_power_w`) — once a report is written, its measurement window can never be re-examined. That cost us a whole re-analysis once: the published bitsandbytes sessions could not be re-windowed (generation-only vs whole-process) without re-running, because the raw samples were thrown away.
+`energy.json` normally keeps only aggregates (`results.total_energy_joules`, `results.avg_power_watts`) — once a report is written, its measurement window can never be re-examined. That cost us a whole re-analysis once: the published bitsandbytes sessions could not be re-windowed (generation-only vs whole-process) without re-running, because the raw samples were thrown away.
 
 `--power_trace` institutionalises the lesson:
 

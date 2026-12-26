@@ -26,7 +26,7 @@ Complete setup instructions for running EcoCompute energy measurements.
 - Minimum 8 GB VRAM for 1.1B models, 24 GB for 7B models
 
 **Software:**
-- Docker (recommended) OR Python 3.9+ with CUDA toolkit
+- Docker (recommended) OR Python 3.10+ with CUDA toolkit
 - ~10 GB disk space for container image
 - ~2 GB for model download (first run only)
 
@@ -102,21 +102,37 @@ The quickstart measures **NF4 and its own FP16 baseline** on TinyLlama-1.1B:
 5. Writes `ecocompute-out/energy.json`
 6. Prints a link to overlay your point on the published curve
 
-**What you get:**
+**What you get:** a schema 1.4 report (the same `ecocompute-energy/1.4` shape every current run writes). Abridged excerpt — trial 1 of the archived A800 Qwen2.5-3B NF4 decode-only replication (DOI `10.5281/zenodo.25403148`); your values depend on your GPU and model:
+
 ```json
 {
-  "total_energy_j": 12.34,
-  "tokens": 2560,
-  "energy_per_token_mj": 4.82,
-  "avg_power_watts": 296,
-  "throughput_tokens_per_s": 155.9,
-  "vs_fp16_energy_pct": -61.9,
-  "basis": "measured",
+  "schema_version": "ecocompute-energy/1.4",
+  "protocol_version": "ecocompute-protocol/1.2",
   "measurement_source": "direct-nvml",
+  "measurement": {
+    "window_class": "decode-only",
+    "tokens_per_run": 256,
+    "iterations": 10,
+    "warmup": 2
+  },
+  "results": {
+    "total_energy_joules": 6662.38,
+    "tokens_generated": 2560,
+    "energy_per_token_mj": 2602.492,
+    "avg_power_watts": 79.8,
+    "throughput_tokens_per_s": 30.6,
+    "basis": "measured",
+    "fp16_energy_per_token_mj": 2977.943,
+    "fp16_avg_power_watts": 133.9,
+    "fp16_throughput_tokens_per_s": 44.9,
+    "vs_fp16_energy_pct": -12.6
+  },
   "quality": {
-    "perplexity_fp16": 7.3260,
-    "perplexity_quantized": 7.7364,
-    "delta_vs_fp16_pct": 5.60
+    "metric": "perplexity",
+    "basis": "measured",
+    "value": 5.8006,
+    "fp16_value": 4.5473,
+    "delta_vs_fp16_pct": 27.561
   }
 }
 ```
@@ -207,7 +223,7 @@ bash autodl/00_setup.sh
 bash quickstart.sh
 ```
 
-**Python version:** AutoDL's default Python 3.8 is too old. Point `ECO_PYTHON` at a ≥3.9 interpreter:
+**Python version:** AutoDL's default Python 3.8 is too old. Point `ECO_PYTHON` at a ≥3.10 interpreter:
 
 ```bash
 rm -rf /root/autodl-tmp/ecocompute/venv
@@ -240,7 +256,7 @@ export HF_HOME=/root/autodl-tmp/ecocompute/hf
 
 ### vast.ai
 
-Same as AutoDL: use native mode, ensure Python ≥3.9, set `HF_HOME` to data disk.
+Same as AutoDL: use native mode, ensure Python ≥3.10, set `HF_HOME` to data disk.
 
 ---
 
@@ -279,16 +295,20 @@ A ROCm build of PyTorch on NVIDIA hardware (the hip-nvcc case) is still measured
 
 | Field | Meaning |
 |---|---|
-| `total_energy_j` | Total joules for the measurement window (decode-only in the `schema-1.4-r14` image and on current `main`: prefill happens once outside the window; r12 and earlier images include per-iteration prefill) |
-| `tokens` | Total tokens generated (2560 by default: 256 tokens × 10 iterations) |
-| `energy_per_token_mj` | Millijoules per 1000 tokens |
-| `avg_power_watts` | Average power during decode |
-| `throughput_tokens_per_s` | Tokens per second |
-| `vs_fp16_energy_pct` | Energy delta vs FP16 baseline (negative = quantization saves energy) |
-| `basis` | `measured` / `interpolated` / `extrapolated` |
-| `measurement_source` | `direct-nvml` / `ecocompute-dataset` (no-GPU fallback) |
-| `quality.perplexity_fp16` | Perplexity of FP16 baseline |
-| `quality.perplexity_quantized` | Perplexity of quantized model |
+| `schema_version` / `protocol_version` | Report schema (`ecocompute-energy/1.4`) and protocol (`ecocompute-protocol/1.2`) the report follows |
+| `measurement_source` | `direct-nvml` for an on-device measurement; `ecocompute-dataset …` for the no-GPU fallback |
+| `measurement.window_class` | `decode-only` in the `schema-1.4-r14` image and on current `main` (prefill happens once outside the window); `legacy-generation-window` on r12 and earlier images (per-iteration prefill included) |
+| `results.total_energy_joules` | Total joules for the measurement window |
+| `results.tokens_generated` | Total tokens generated (2560 by default: 256 tokens × 10 iterations) |
+| `results.energy_per_token_mj` | Millijoules per generated token (== J per 1000 tokens) |
+| `results.avg_power_watts` | Average power during decode |
+| `results.throughput_tokens_per_s` | Tokens per second |
+| `results.basis` | `measured` / `interpolated` / `extrapolated` |
+| `results.fp16_energy_per_token_mj` | The same-session FP16 baseline arm, in millijoules per generated token |
+| `results.vs_fp16_energy_pct` | Energy delta vs the FP16 baseline (negative = quantization saves energy) |
+| `results.fp16_avg_power_watts` / `results.fp16_throughput_tokens_per_s` | The FP16 arm's own power and throughput; the delta can be re-derived from them |
+| `quality.value` | Perplexity of the quantized model on the fixed vendored text |
+| `quality.fp16_value` | Perplexity of the FP16 baseline |
 | `quality.delta_vs_fp16_pct` | Perplexity delta (positive = quantization hurts quality) |
 | `software.matches_reference_pins` | Whether versions match the published image pins |
 | `software.differs_from_reference_pins` | Packages that differ from the image pins (the `torch2.7-cu126` tier reports `bitsandbytes 0.46.0 != 0.43.3`) |

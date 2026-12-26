@@ -22,8 +22,8 @@ Both fixtures are intentionally NOT protocol-conformant as whole
 reports: they are illustrative (no same-session FP16 baseline, non-core
 token/iteration counts, software-block gaps). The demo asserts only the
 tamper-detection behavior - the part a reviewer without a GPU can
-verify end to end, the same recomputation the paper's Section 3.8
-performs on archived records.
+verify end to end, the same re-computation the software paper's
+Validation and testing section describes.
 
 Exit codes:
   0  both cases behaved as documented

@@ -15,7 +15,12 @@ This product references the EcoCompute dataset and paper:
 - Dataset:  main dataset (concept) DOI 10.5281/zenodo.19647289
             v1.2.0 DOI 10.5281/zenodo.24709376
             v1.1.0 DOI 10.5281/zenodo.19647290
+            decode-only layer v1.0.0 DOI 10.5281/zenodo.25403148
 - Paper:    SSRN #6854700 (preprint)
+
+The EcoCompute datasets are licensed under Creative Commons Attribution 4.0
+International (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/),
+separately from the Apache-2.0 license of the software in this repository.
 
 Trademark notice: MLCOMMONS, MLPERF, and MLCUBE are trademarks of MLCommons
 Association. This project references them nominatively only, to describe the

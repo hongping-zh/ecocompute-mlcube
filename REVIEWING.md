@@ -230,9 +230,10 @@ shipped evidence is meant to cover that gap:
   records in the EcoCompute dataset (Zenodo `10.5281/zenodo.24709376` for
   v1.2.0; L0 records deposit `10.5281/zenodo.24709161`), whose power-trace
   sidecars anyone can re-hash and re-integrate.
-- **External replications.** Seven community runs by three contributors on an
-  RTX 3050 Ti Laptop, a Tesla V100S and an NVIDIA A800-SXM4-80GB — the last
-  being three `dataset-eligible` `decode-only` `schema-1.4-r14` trials of
+- **External replications.** Seven community runs by two external contributors
+  and co-author Bo Chen on an RTX 3050 Ti Laptop, a Tesla V100S and an NVIDIA
+  A800-SXM4-80GB — the last being three `dataset-eligible` `decode-only`
+  `schema-1.4-r14` trials of
   Qwen2.5-3B NF4 versus FP16, archived with sidecars under
   `quant-energy/data/replications/`.
 
@@ -252,12 +253,39 @@ git diff --name-only schema-1.4-r14 origin/main
 sha256sum schema/energy.schema.json tools/validate.py
 ```
 
-At the time of writing the diff lists 15 documentation and metadata files
-only: `paper.md`, `paper.bib`, `CITATION.cff`, `.zenodo.json`, `README.md`,
-`REVIEWING.md`, `TECHNICAL.md`, `CHANGELOG.md`, `CONTRIBUTING.md`,
-`SECURITY.md`, `NOTICE`, `examples/README.md`, `requirements-dev.txt`,
-`.github/ISSUE_TEMPLATE/config.yml` and
-`.github/actions/validate-report/action.yml`. `entrypoint.py`, `adapters/`,
-`schema/`, `tools/`, `Dockerfile*`, `requirements*.txt`,
-`requirements.lock.txt` and `mlcube*.yaml` are identical between the two, and
-the two `sha256sum` values equal the digests listed above.
+At the time of writing the diff lists 49 files. None of the measurement,
+schema or validator code has changed:
+
+- **Schema and validator: identical.** `schema/energy.schema.json`,
+  `tools/validate.py`, `adapters/`, `Dockerfile`, `Dockerfile.cpu`,
+  `requirements.txt`, `requirements-cu126.txt`, `requirements.lock.txt`,
+  `mlcube.yaml` and `mlcube.cpu.yaml` are byte-identical to `schema-1.4-r14`,
+  and the two LF-normalized `sha256sum` values equal the digests listed above
+  (`026f2ca8…` and `db0763af…`). The bundled PyPI copies under
+  `pypi/src/ecocompute/_bundle/` are synced from those same files.
+- **Runtime files that differ do so in text only.** `entrypoint.py` changes
+  one string: `provenance.code` now writes
+  `https://github.com/hongping-zh/ecocompute-mlcube` (was the old
+  `ecocompute-ai` repository). `quickstart.sh` and `autodl/00_setup.sh` raise
+  the interpreter warning floor from Python 3.9 to 3.10 (the pinned stack's
+  `requires-python`). No measurement, sampling or report logic is touched.
+- **Examples, fixtures and tools: text only.** The four `examples/*.json`
+  reports and two `tests/fixtures/*.json` fixtures change the same
+  `provenance.code` URL; `tools/demo.py` (docstring wording) and
+  `tools/doctor.py` (one PyPI hint line) carry text-only changes.
+- **Everything else is documentation, metadata and the PyPI packaging tree.**
+  Docs: `README.md`, `QUICKSTART.md`, `TECHNICAL.md`, `REVIEWING.md`,
+  `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, `NOTICE`,
+  `examples/README.md`, `docs/ai-usage.md`, `paper.md`, `paper.bib`,
+  `CITATION.cff`, `.zenodo.json`. CI and repository metadata: `.gitattributes`,
+  `.gitignore`, `.github/workflows/ci.yml`, `.github/dependabot.yml`,
+  `.github/ISSUE_TEMPLATE/config.yml`,
+  `.github/actions/validate-report/action.yml`, `requirements-dev.txt`.
+  PyPI: `pypi/` (README, LICENSE, NOTICE, `pyproject.toml`,
+  `check_package.py`, `sync_bundle.py`, `src/ecocompute/*` and the synced
+  `_bundle/` copies).
+
+Those changes are post-release work on `main` (the PyPI package, the AI-usage
+disclosure in `docs/ai-usage.md`, the pre-submission audit fixes); the
+`v1.0.0` Zenodo record and the `schema-1.4-r14` release assets remain the
+frozen artifacts their DOIs point to.

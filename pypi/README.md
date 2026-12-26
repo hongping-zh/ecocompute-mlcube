@@ -51,7 +51,7 @@ doctor checks yours: python tools/doctor.py  (PyPI install: ecocompute doctor)
 
 Both example reports are illustrative and intentionally not protocol-conformant
 as whole reports; what they verify is the tamper-detection behaviour — the same
-recomputation the paper's Section 3.8 performs on archived records.
+re-computation the software paper's *Validation and testing* section describes.
 
 ## Commands
 

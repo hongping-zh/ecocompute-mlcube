@@ -1667,7 +1667,7 @@ def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
             "rtx4090_deep_dive_doi": "10.5281/zenodo.22037483",
             "rtx5090_deep_dive_doi": "10.5281/zenodo.22855133",
             "paper_ssrn": "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=6854700",
-            "code": "https://github.com/hongping-zh/ecocompute-ai",
+            "code": "https://github.com/hongping-zh/ecocompute-mlcube",
             # Container identity, injected at image build time (Dockerfile
             # ARG -> ENV). The registry tag is a moving label: `0.1.0` is
             # re-pushed on every release, so a bare tag cannot identify the

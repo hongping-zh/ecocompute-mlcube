@@ -12,6 +12,7 @@ authors:
   - name: Hongping Zhang
     orcid: 0009-0000-2529-4613
     affiliation: 1
+    corresponding: true
   - name: Bo Chen
     affiliation: 2
   - name: Amarjith Sah
@@ -24,7 +25,7 @@ affiliations:
     index: 2
   - name: AVN Institute of Engineering and Technology, Hyderabad, India
     index: 3
-date: 19 December 2026
+date: 26 December 2026
 bibliography: paper.bib
 ---
 
@@ -62,7 +63,7 @@ System-level trackers such as CodeCarbon [@codecarbon] and the experiment-impact
 
 The repository ships 366 automated tests (pytest, CPU-only) that drive the real `energy_estimate` command line, assert no-GPU honesty, exercise the validator's MUST rules, and check packaging invariants (pin agreement, bash portability, CRLF guards, SHA-pinned CI actions). CI runs the suite, linters and the release-pin checker, and drives the container through the official `mlcube` CLI.
 
-L0 verifiability is demonstrated by a runnable pair: `python tools/demo.py` validates an intact example report against a copy with one watt value changed in its sidecar CSV — the tampered one gains two violations, a SHA-256 mismatch and a re-integrated energy of 1749.855 J against a declared 1724.855 J. Container-measured reports reach `protocol-conformant`. The companion dataset [@ecocompute_dataset] holds 360+ measured configurations across four GPU architectures. Community contributions — seven external observations from three contributors (RTX 3050 Ti Laptop, Tesla V100S, NVIDIA A800-SXM4-80GB) — form a separate external layer. The A800 Qwen2.5-3B replication, three `dataset-eligible` `decode-only` trials, is archived as the decode-only layer v1.0.0 [@ecocompute_layer]. These replications demonstrate portability, not a research claim.
+L0 verifiability is demonstrated by a runnable pair: `python tools/demo.py` validates an intact example report against a copy with one watt value changed in its sidecar CSV — the tampered one gains two violations, a SHA-256 mismatch and a re-integrated energy of 1749.855 J against a declared 1724.855 J. Container-measured reports reach `protocol-conformant`. The companion dataset [@ecocompute_dataset] holds 360+ measured configurations across four GPU architectures. Community contributions — seven observations from two external contributors and co-author Bo Chen (RTX 3050 Ti Laptop, Tesla V100S, NVIDIA A800-SXM4-80GB) — form a separate external layer. The A800 Qwen2.5-3B replication, three `dataset-eligible` `decode-only` trials, is archived as the decode-only layer v1.0.0 [@ecocompute_layer]. These replications demonstrate portability, not a research claim.
 
 The validator is written by the same author as the container, so conformance is an author self-test, not independent verification; L0 evidence makes tampering evident but cannot prove a trace was not wholly fabricated. Decode-only and legacy generation-window reports are separate comparability classes that the validator refuses to pool. Power covers what NVML exposes for the GPU, not host CPU, DRAM or power-supply losses.
 
@@ -72,7 +73,7 @@ EcoCompute MLCube is the measurement tool behind the EcoCompute dataset [@ecocom
 
 # Author contributions
 
-After the corresponding author, authors are listed alphabetically. **Hongping Zhang** (corresponding author): conceptualization, methodology, software (container, schema, validator, tooling), validation, writing — original draft, release management. **Bo Chen**: independent validation — external `decode-only` replication on an NVIDIA A800-SXM4-80GB (three `dataset-eligible` trials), diagnosis of the CUDA-context idle-reference caveat in the thermal protocol, review and editing. **Amarjith Sah**: software — AMD/ROCm detection and fallback, context-length handling in the measurement path, mock-tested ROCm telemetry sampler (not yet wired), review and editing.
+After the corresponding author, authors are listed alphabetically. **Hongping Zhang** (corresponding author): conceptualization, methodology, software (container, schema, validator, tooling), validation, writing — original draft, release management. **Bo Chen**: independent validation — `decode-only` replication on an NVIDIA A800-SXM4-80GB (three `dataset-eligible` trials), diagnosis of the CUDA-context idle-reference caveat in the thermal protocol, review and editing. **Amarjith Sah**: software — AMD/ROCm detection and fallback, context-length handling in the measurement path, mock-tested ROCm telemetry sampler (not yet wired), review and editing.
 
 # AI usage disclosure
 
@@ -86,6 +87,6 @@ All responses in the review thread will be written by the authors; AI tools will
 
 # Acknowledgements
 
-We thank `@gkgo` (first community replication, TinyLlama-1.1B NF4 on an RTX 3050 Ti Laptop), `@OliverYanghoo` (three protocol-conformant Tesla V100S-PCIE-32GB runs and the card-name report behind the `gpu_arch auto` fix; acknowledged at their request), and `@yesheng-oss` (backend contribution guide). This work received no external funding. The authors declare no competing interests.
+We thank `@gkgo` (first community replication, TinyLlama-1.1B NF4 on an RTX 3050 Ti Laptop), `@OliverYanghoo` (three Tesla V100S-PCIE-32GB legacy generation-window runs and the card-name report behind the `gpu_arch auto` fix; acknowledged at their request), and `@yesheng-oss` (backend contribution guide). This work received no external funding. The authors declare no competing interests.
 
 # References

@@ -13,6 +13,26 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
+## JOSS pre-submission audit fixes (2026-12-26) — docs and metadata, one provenance URL string
+
+Fixes from the JOSS pre-submission audit. No measurement logic, schema or validator change: `schema/energy.schema.json` (`026f2ca8…`), `tools/validate.py` (`db0763af…`) and the pinned container image digest are untouched, and pytest stays at 366 tests.
+
+- **Python floor.** `QUICKSTART.md`, `CONTRIBUTING.md`, `quickstart.sh` and `autodl/00_setup.sh` now say Python 3.10+ (the package's `requires-python` floor) instead of 3.9.
+- **Schema 1.4 report examples.** `QUICKSTART.md` (the "what you get" excerpt and the "Key fields in `energy.json`" table) and `TECHNICAL.md` (core fields, output example, power-trace section) now use the schema 1.4 structure — `results.total_energy_joules`, `results.tokens_generated`, `results.energy_per_token_mj` (millijoules per generated token, == J per 1000 tokens), `measurement.window_class`, `quality.value` / `quality.fp16_value`, `power_trace.files[]` entries — instead of the pre-1.4 flat names (`total_energy_j`, `tokens`, `perplexity_fp16`, …).
+- **Broken cross-reference.** "the paper's Section 3.8" (no such section exists) replaced by "the software paper's *Validation and testing* section" in `README.md`, `pypi/README.md` and the `tools/demo.py` docstring.
+- **Provenance code URL.** `entrypoint.py` now writes `provenance.code` as `https://github.com/hongping-zh/ecocompute-mlcube` (was the old `ecocompute-ai` repository); the same URL is corrected in the four example reports and two test fixtures. Archived dataset reports keep the URL they were written with.
+- **SBOM and license metadata.** README's SBOM note now matches the release assets (`sbom.cdx.json` ships with r3, r6–r14 and the archival `v1.0.0`; r1, r2, r4 and r5 did not). `NOTICE` and the README License section state that the EcoCompute datasets are CC BY 4.0, and `NOTICE` lists the decode-only layer v1.0.0 DOI (`10.5281/zenodo.25403148`).
+- **Paper metadata.** `paper.md`: `date: 26 December 2026`; Hongping Zhang marked `corresponding: true` in the YAML; the external-layer sentence no longer calls co-author Bo Chen an external contributor ("two external contributors and co-author Bo Chen"); the Acknowledgements no longer call the three V100S runs `protocol-conformant` — they are schema 1.3 legacy generation-window reports, schema-valid but not protocol-conformant under the current validator.
+- **V100S status wording.** `README.md`, `CONTRIBUTING.md`, `REVIEWING.md` and `paper.md` describe the three `@OliverYanghoo` V100S reports with their re-graded status (schema 1.3, legacy generation-window; `schema-valid` with one Protocol v1.2 gap — `measurement.window_class` — under `schema-1.4-r14`).
+- **REVIEWING.md provenance section.** The `main` versus `schema-1.4-r14` paragraph is refreshed from the actual `git diff --name-only schema-1.4-r14`; it notes that `entrypoint.py` differs only in the `provenance.code` URL string and that `tools/demo.py` / `tools/doctor.py` carry text-only changes, while `schema/`, `tools/validate.py`, `adapters/`, `Dockerfile*`, `requirements*.txt`, `requirements.lock.txt` and `mlcube*.yaml` remain identical and the two pinned digests are unchanged.
+- **PyPI bundle.** `pypi/sync_bundle.py` re-run: `tools/demo.py`, `NOTICE` and the two bundled example reports are re-synced into `pypi/`.
+
+## JOSS submission polish (2026-12-22 – 2026-12-23) — docs-only, no runtime change
+
+- **AI-usage disclosure** (`a1d08cc`, `29099de`, `acc991d`, `d6b9b8c`). `paper.md` gains a full AI-usage disclosure (Hongping Zhang — five roles; Amarjith Sah; Bo Chen's statement pending), the narrative is trimmed to ~1,170 words, and the WorkBuddy coding-helper clause is added. `docs/ai-usage.md` archives the full inventory behind the disclosure (`d451942`), including local coding-assistant sessions, the four unmerged `Coding Helper` branch commits in the r14 window, the corrected dependabot wording (6 merged, 10 branch commits in total), a 21-merge-commit note, and Sah referred to by GitHub handle.
+- **Bibliography** (`a96f890`, `74484b7`). `paper.bib` gains the decode-only layer v1.0.0 entry, its title mirroring the Zenodo record, and the external-observations citation is split accordingly.
+- **CI** (`b0160a8`). dependabot bumps of the Python base image are ignored — 3.10 is the version floor (#65).
+
 ## README first-screen cleanup (2026-12-21) — docs-only, no runtime change
 
 `README.md` now opens with the 30-second demo link alone, followed by the star
