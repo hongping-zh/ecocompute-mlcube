@@ -58,13 +58,13 @@ Two shipped reports, one validator run each: does the sidecar
 re-computation separate an intact record from a tampered one?
 
 [accepted-trace]  expected: intact sidecar: digest + re-integration quiet
-  verdict: schema-valid (7 violations)
+  verdict: schema-valid (6 violations)
   4.7.5/4.7.6 quiet: sidecar bytes hash to the declared digest and
   the trapezoid re-integration matches the declared headline
   -> PASS
 
 [rejected-tampered-trace]  expected: tampered sidecar: 4.7.5/4.7.6 must fire
-  verdict: schema-valid (9 violations)
+  verdict: schema-valid (8 violations)
   4.7.5 FIRED: power_trace.files[0] (power_trace_measure.csv): recomputed sha256 1e4b21a2bd17aba6... does not match
   4.7.6 FIRED: power_trace.files[0] (power_trace_measure.csv): re-integrated the in-window sidecar rows to 1749.855
   -> PASS
@@ -74,8 +74,9 @@ demo result: both cases behaved as documented (exit 0)
 
 The two example reports (`examples/accepted-trace/` and
 `examples/rejected-tampered-trace/`) differ by one watt value in the sidecar
-CSV. Both are illustrative and exit 1 for the same seven non-L0 protocol
-violations; the tampered one adds exactly the two L0 violations — `§4.7.5`
+CSV. Both declare `measurement.window_class: legacy-generation-window` and are
+illustrative: both exit 1 for the same six non-L0 protocol violations; the
+tampered one adds exactly the two L0 violations — `§4.7.5`
 (SHA-256 of the sidecar no longer matches the declared digest) and `§4.7.6`
 (declared integral 1724.855 J vs 1749.855 J re-integrated from the CSV by
 `trapezoid-csv-v1`).
@@ -89,7 +90,7 @@ python tools/validate.py tests/fixtures/conformant-v1.1.json --profile dataset-e
 # A real no-GPU report (dataset-derived fallback): schema-valid at best, exit 1
 python tools/validate.py examples/energy.no-gpu.json --profile v1.1-core
 
-# The L0 example pair: 7 vs 9 violations, both exit 1
+# The L0 example pair: 6 vs 8 violations, both exit 1
 python tools/validate.py examples/accepted-trace/energy.json
 python tools/validate.py examples/rejected-tampered-trace/energy.json
 ```
@@ -100,8 +101,8 @@ Expected results:
 |---|---|---:|---:|---|---:|
 | `tests/fixtures/conformant-v1.1.json` | `dataset-eligible` | yes (`ecocompute-energy/1.4`) | 0 | `dataset-eligible` | 0 |
 | `examples/energy.no-gpu.json` | `v1.1-core` | yes (`ecocompute-energy/1.0`) | 7 | `schema-valid` | 1 |
-| `examples/accepted-trace/energy.json` | `v1.1-core` (default) | yes (`ecocompute-energy/1.3`) | 7 (L0 clauses quiet) | `schema-valid` | 1 |
-| `examples/rejected-tampered-trace/energy.json` | `v1.1-core` (default) | yes (`ecocompute-energy/1.3`) | 9 (+ `§4.7.5`, `§4.7.6`) | `schema-valid` | 1 |
+| `examples/accepted-trace/energy.json` | `v1.1-core` (default) | yes (`ecocompute-energy/1.3`) | 6 (L0 clauses quiet) | `schema-valid` | 1 |
+| `examples/rejected-tampered-trace/energy.json` | `v1.1-core` (default) | yes (`ecocompute-energy/1.3`) | 8 (+ `§4.7.5`, `§4.7.6`) | `schema-valid` | 1 |
 
 The `dataset-eligible` run prints two notes: `n >= 2` is checked at dataset
 level, and maintainer review precedes release into the dataset. Validator exit
@@ -112,9 +113,10 @@ The no-GPU violations on `energy.no-gpu.json` are the honest ones: schema 1.0
 predates the conformance floor (`§4.5.2`), `basis: interpolated` is not a
 measured report (`§4.1.4`), and the legacy example lacks the recorded stack,
 decoding, warm-up, window, and arm-order blocks. The accepted/tampered pair
-likewise predates the Protocol v1.2 `window_class` field (`§4.4.4`). Reports
-measured by the `v1.0.0` container declare those fields and reach
-`protocol-conformant`.
+declares `window_class: legacy-generation-window`, so its six non-L0
+violations are the illustrative ones (`§4.2.1`, `§4.3.2` ×2, `§4.5.1` ×2,
+`§4.6.2`). Reports measured by the `v1.0.0` container from a healthy run
+declare those fields and reach `protocol-conformant`.
 
 ### Profile names versus version numbers
 
@@ -197,7 +199,7 @@ equal to `ecocompute/mlcube-energy:cpu-verify`).
 python tools/check_release_pins.py
 ```
 
-Expected on `v1.0.0`: `release pins agree on schema-1.4-r14: 35 reference(s)
+Expected on `v1.0.0`: `release pins agree on schema-1.4-r14: 36 reference(s)
 across 7 file(s)` (exit 0). The check fails if `quickstart.sh`, `run.sh`,
 `README.md`, `QUICKSTART.md`, `SECURITY.md`, `.zenodo.json` and `TECHNICAL.md`
 disagree about the release tag, if the active image digest differs between
@@ -209,8 +211,10 @@ docs, or if the fetched tag tree does not carry the same pins.
 `.github/actions/validate-report/action.yml` runs the same `tools/validate.py`
 in a caller's workflow (the profile input accepts `v1.1-core` or
 `dataset-eligible`; pin the action and `validator-ref` to a tag or commit for
-reproducible CI). `tools/validate.py` needs at most `jsonschema>=4.0`; without
-it, the built-in standard-library schema checker is used.
+reproducible CI). Its checkout and setup-python steps are themselves pinned
+by commit SHA, like the repository's workflows. `tools/validate.py` needs at
+most `jsonschema>=4.0`; without it, the built-in standard-library schema
+checker is used.
 
 ## What cannot be verified without a GPU
 
@@ -253,7 +257,7 @@ git diff --name-only schema-1.4-r14 origin/main
 sha256sum schema/energy.schema.json tools/validate.py
 ```
 
-At the time of writing the diff lists 49 files. None of the measurement,
+At the time of writing the diff lists 50 files. None of the measurement,
 schema or validator code has changed:
 
 - **Schema and validator: identical.** `schema/energy.schema.json`,
@@ -269,10 +273,13 @@ schema or validator code has changed:
   `ecocompute-ai` repository). `quickstart.sh` and `autodl/00_setup.sh` raise
   the interpreter warning floor from Python 3.9 to 3.10 (the pinned stack's
   `requires-python`). No measurement, sampling or report logic is touched.
-- **Examples, fixtures and tools: text only.** The four `examples/*.json`
-  reports and two `tests/fixtures/*.json` fixtures change the same
-  `provenance.code` URL; `tools/demo.py` (docstring wording) and
-  `tools/doctor.py` (one PyPI hint line) carry text-only changes.
+- **Examples, fixtures, tools and tests: text only.** The four
+  `examples/*.json` reports and two `tests/fixtures/*.json` fixtures change
+  the same `provenance.code` URL (the accepted/tampered pair also declares
+  `measurement.window_class: legacy-generation-window`); `tools/demo.py`
+  (docstring wording) and `tools/doctor.py` (one PyPI hint line) carry
+  text-only changes; `tests/test_packaging.py` extends the SHA-pin check to
+  the composite action's `uses:` steps. No runtime code is touched.
 - **Everything else is documentation, metadata and the PyPI packaging tree.**
   Docs: `README.md`, `QUICKSTART.md`, `TECHNICAL.md`, `REVIEWING.md`,
   `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, `NOTICE`,
@@ -280,7 +287,8 @@ schema or validator code has changed:
   `CITATION.cff`, `.zenodo.json`. CI and repository metadata: `.gitattributes`,
   `.gitignore`, `.github/workflows/ci.yml`, `.github/dependabot.yml`,
   `.github/ISSUE_TEMPLATE/config.yml`,
-  `.github/actions/validate-report/action.yml`, `requirements-dev.txt`.
+  `.github/actions/validate-report/action.yml` (its `uses:` steps pinned by
+  commit SHA), `requirements-dev.txt`.
   PyPI: `pypi/` (README, LICENSE, NOTICE, `pyproject.toml`,
   `check_package.py`, `sync_bundle.py`, `src/ecocompute/*` and the synced
   `_bundle/` copies).

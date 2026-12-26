@@ -52,8 +52,9 @@ python3 tools/validate.py examples/rejected-tampered-trace/energy.json  # §4.7.
 ```
 
 > The example reports are illustrative, not fully protocol-conformant: both
-> commands exit 1 because of the same seven non-L0 MUST violations the
-> hand-written samples do not satisfy (§4.2.1, §4.3.2 ×2, §4.4.4, §4.5.1 ×2,
+> declare `measurement.window_class: legacy-generation-window`, and both
+> commands exit 1 because of the same six non-L0 MUST violations the
+> hand-written samples do not satisfy (§4.2.1, §4.3.2 ×2, §4.5.1 ×2,
 > §4.6.2). What this pair demonstrates is the L0 delta: `accepted-trace` passes
 > §4.7.5–4.7.8 silently, while `rejected-tampered-trace` adds [§4.7.5]
-> tampered-sidecar and [§4.7.6] integral-mismatch on top of those seven.
+> tampered-sidecar and [§4.7.6] integral-mismatch on top of those six.

@@ -9,6 +9,9 @@ authors:
     given-names: Hongping
     orcid: https://orcid.org/0009-0000-2529-4613
     affiliation: Independent Researcher, Changsha, Hunan, China
+  - family-names: Chen
+    given-names: Bo
+    affiliation: The University of Hong Kong, Hong Kong SAR, China
   - family-names: Sah
     given-names: Amarjith
     orcid: https://orcid.org/0009-0004-8059-7245
@@ -23,7 +26,9 @@ abstract: >-
   Reference implementation of the EcoCompute Protocol and the
   measurement tool behind the EcoCompute benchmark datasets. AMD GPUs
   are detected and reported as unavailable for energy rather than
-  fitted with NVIDIA-derived curves.
+  fitted with NVIDIA-derived curves. Bo Chen contributes independent
+  validation (an A800 decode-only replication; the CUDA-context
+  idle-reference caveat) rather than code.
 keywords:
   - LLM inference
   - energy efficiency

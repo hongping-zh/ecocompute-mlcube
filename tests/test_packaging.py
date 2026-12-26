@@ -164,6 +164,19 @@ def test_workflows_pin_actions_to_shas_and_restrict_permissions():
                 continue
             assert re.match(r"^[^@]+@[0-9a-f]{40}$", ref), (path.name, ref)
         assert re.search(r"(?m)^permissions:\s*\n\s+contents:\s*read\s*$", text), path.name
+    # Composite actions are what external repositories pull into their own CI;
+    # their `uses:` steps are pinned by SHA like the workflows' (no top-level
+    # permissions block of their own: the caller's workflow supplies it).
+    actions = sorted((REPO / ".github" / "actions").glob("*/action.yml"))
+    assert actions
+    for path in actions:
+        text = path.read_text(encoding="utf-8")
+        uses = re.findall(r"(?m)^\s*(?:-\s+)?uses:\s*([^\s#]+)", text)
+        assert uses, path.name
+        for ref in uses:
+            if ref.startswith("./"):
+                continue
+            assert re.match(r"^[^@]+@[0-9a-f]{40}$", ref), (path.name, ref)
 
 
 def _release_pins_module():

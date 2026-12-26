@@ -33,13 +33,13 @@ Two shipped reports, one validator run each: does the sidecar
 re-computation separate an intact record from a tampered one?
 
 [accepted-trace]  expected: intact sidecar: digest + re-integration quiet
-  verdict: schema-valid (7 violations)
+  verdict: schema-valid (6 violations)
   4.7.5/4.7.6 quiet: sidecar bytes hash to the declared digest and
   the trapezoid re-integration matches the declared headline
   -> PASS
 
 [rejected-tampered-trace]  expected: tampered sidecar: 4.7.5/4.7.6 must fire
-  verdict: schema-valid (9 violations)
+  verdict: schema-valid (8 violations)
   4.7.5 FIRED: power_trace.files[0] (power_trace_measure.csv): recomputed sha256 1e4b21a2bd17aba6... does not match
   4.7.6 FIRED: power_trace.files[0] (power_trace_measure.csv): re-integrated the in-window sidecar rows to 1749.855
   -> PASS
