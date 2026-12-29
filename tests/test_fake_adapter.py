@@ -33,10 +33,17 @@ def test_unknown_engine_fails_clearly():
         load_adapter("no-such-engine")
 
 
-def test_reference_engine_not_yet_extracted():
-    # honest: the transformers path still lives in entrypoint.py (issue #19)
-    with pytest.raises(NotImplementedError):
-        load_adapter("transformers")
+def test_reference_engine_resolves_to_transformers_adapter():
+    # issue #19 follow-up: transformers reference path is extracted into adapters/
+    a = load_adapter("transformers")
+    assert isinstance(a, AdapterBase)
+    assert a.engine_name == "transformers"
+    assert not a.loaded
+
+
+def test_unimplemented_known_engine_raises_not_implemented():
+    with pytest.raises(NotImplementedError, match="llama.cpp"):
+        load_adapter("llama.cpp")
 
 
 def test_fake_adapter_is_an_adapter():

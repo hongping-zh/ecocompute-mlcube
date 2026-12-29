@@ -45,6 +45,7 @@ COPY --from=builder /opt/venv /opt/venv
 
 WORKDIR /workspace
 COPY entrypoint.py /workspace/entrypoint.py
+COPY adapters /workspace/adapters
 COPY workspace/parameters /workspace/parameters
 # Shipped so every run can self-check its report before claiming schema validity.
 COPY schema /workspace/schema

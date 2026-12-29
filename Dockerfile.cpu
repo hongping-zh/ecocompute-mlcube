@@ -18,6 +18,7 @@ RUN pip install --no-cache-dir "pyyaml>=6.0.1"
 
 WORKDIR /workspace
 COPY entrypoint.py /workspace/entrypoint.py
+COPY adapters /workspace/adapters
 COPY workspace/parameters /workspace/parameters
 COPY schema /workspace/schema
 # Standalone validator (`entrypoint.py validate`), stdlib-only without jsonschema.

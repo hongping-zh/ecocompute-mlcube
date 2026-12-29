@@ -1,20 +1,20 @@
 # Adding an inference backend
 
 This is a guide for contributors addressing [issue #19](https://github.com/hongping-zh/ecocompute-mlcube/issues/19).
-The current runtime uses Hugging Face Transformers and bitsandbytes. There is
-no backend selector in the container yet, but the adapter **contract** now
-exists in [`adapters/`](../adapters/) with a CPU reference implementation
-([`adapters/fake/`](../adapters/fake/)) and CI tests
-([`tests/test_fake_adapter.py`](../tests/test_fake_adapter.py)). Extracting
-the Transformers path from `entrypoint.py` into that contract is the follow-up.
+The current runtime uses Hugging Face Transformers and bitsandbytes via the
+extracted reference adapter ([`adapters/transformers_adapter.py`](../adapters/transformers_adapter.py)),
+selected explicitly through `--backend` / YAML `backend` (default
+`transformers`). The adapter contract lives in [`adapters/`](../adapters/)
+with a CPU reference fake implementation ([`adapters/fake/`](../adapters/fake/))
+and CI contract tests ([`tests/test_fake_adapter.py`](../tests/test_fake_adapter.py),
+[`tests/test_transformers_adapter.py`](../tests/test_transformers_adapter.py)).
 
-> **Status: contract only — not a wired extension point.** Nothing in the
-> production path (`entrypoint.py`, `run.sh`, `quickstart.sh`, `mlcube.yaml`)
-> imports or loads [`adapters/`](../adapters/); the contract and the fake
-> reference adapter are exercised only by
-> [`tests/test_fake_adapter.py`](../tests/test_fake_adapter.py) in CI. Until
-> the extraction above happens, adding a backend still means editing
-> `entrypoint.py` itself.
+> **Status: reference adapter wired; third-party engines remain follow-ups.**
+> `entrypoint.py` now loads its inference backend through
+> `adapters.load_adapter(backend)` (`transformers` by default, with lazy
+> `torch`/`transformers`/`bitsandbytes` imports). `llama.cpp`, `vllm` and
+> `tensorrt-llm` remain registered names awaiting concrete adapter
+> implementations.
 
 ## Follow the current measurement path
 
@@ -105,10 +105,10 @@ tokenizer and cross-checks the counts
 structurally, not on trust, so an adapter that miscounts is caught even if
 the mistake is accidental.
 
-*Wiring status: implemented in `adapters/verify.py`; the only engine
-wired through it today is the CI fake engine. The transformers
-reference path needs no cross-check — it is the canonical
-tokenizer its counts are measured by.*
+*Wiring status: implemented in `adapters/verify.py` and wired into
+`entrypoint._measure_with_handle()` for non-reference adapters. The
+Transformers reference path (`adapters/transformers_adapter.py`) uses the
+canonical HF tokenizer directly.*
 
 Minimal acceptance checklist for a new backend PR:
 

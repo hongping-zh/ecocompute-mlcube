@@ -83,9 +83,12 @@ def load_adapter(name: str) -> AdapterBase:
         from .fake import FakeAdapter
         return FakeAdapter()
     if name == REFERENCE_ENGINE:
+        from .transformers_adapter import TransformersAdapter
+        return TransformersAdapter()
+    if name in KNOWN_ENGINES:
         raise NotImplementedError(
-            "the transformers reference path still lives in entrypoint.py; "
-            "extracting it into adapters/ is the tracked follow-up (issue #19)")
+            f"engine {name!r} is registered in docs/backends.md but does not "
+            "have an adapter implementation yet (issue #19)")
     raise ValueError(
         f"unknown engine {name!r}; known engines: {', '.join(KNOWN_ENGINES)} "
         "(see docs/backends.md to register a new one)")

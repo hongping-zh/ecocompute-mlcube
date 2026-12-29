@@ -641,14 +641,26 @@ def read_rocm_temperature(card="card0"):
         return None
 
 
+def _ensure_repo_on_path():
+    repo_dir = str(Path(__file__).resolve().parent)
+    if repo_dir not in sys.path:
+        sys.path.insert(0, repo_dir)
+
+
+def _load_adapter(name):
+    _ensure_repo_on_path()
+    from adapters import load_adapter
+    return load_adapter(name)
+
+
+def _transformers_helpers():
+    _ensure_repo_on_path()
+    from adapters import transformers_adapter
+    return transformers_adapter
+
+
 def _quant_config(precision):
-    from transformers import BitsAndBytesConfig
-    if precision == "NF4":
-        return BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
-                                  bnb_4bit_compute_dtype=__import__("torch").float16)
-    if precision == "INT8":
-        return BitsAndBytesConfig(load_in_8bit=True)
-    return None
+    return _transformers_helpers().build_quant_config(precision)
 
 
 def _quantization_backend_hint(precision):
@@ -1002,98 +1014,40 @@ def thermal_session_note(sequence, cooldown, thermal_mode):
 
 
 def _fit_prompt_to_context_length(tok, text, context_length):
-    """Tokenize ``text``, then tile/truncate the ids to exactly ``context_length``.
-
-    The measured input should span the requested context length: without this the
-    fixed one-sentence prompt (~20 tokens) is measured whatever ``context_length``
-    says, making the recorded value nominal rather than real.
-    """
-    ids = tok(text, add_special_tokens=False)["input_ids"]
-    if not ids:
-        raise ValueError("tokenizer produced no tokens for the measurement prompt")
-    reps = (context_length + len(ids) - 1) // len(ids)
-    return (ids * reps)[:context_length]
+    """Tokenize ``text``, then tile/truncate the ids to exactly ``context_length``."""
+    return _transformers_helpers().fit_prompt_to_context_length(
+        tok, text, context_length)
 
 
 def _crop_past_key_values(cache, length):
-    """Truncate a KV cache to its first ``length`` positions.
-
-    ``DynamicCache.crop`` mutates newer transformers caches; older versions
-    return a tuple of per-layer (key, value) tensors, which is rebuilt here.
-    Any other cache type is unsupported: failing loudly is safer than silently
-    decoding from an unrewound cache.
-    """
-    if cache is None:
-        return cache
-    crop = getattr(cache, "crop", None)
-    if callable(crop):
-        crop(length)
-        return cache
-    if isinstance(cache, tuple):
-        cropped = []
-        for layer in cache:
-            if isinstance(layer, (tuple, list)):
-                cropped.append(tuple(
-                    t[:, :, :length, :] if getattr(t, "ndim", None) == 4 else t
-                    for t in layer))
-            else:
-                cropped.append(layer)
-        return tuple(cropped)
-    raise TypeError(
-        "unsupported KV cache type for cropping: %s"
-        % type(cache).__name__)
+    """Truncate a KV cache to its first ``length`` positions."""
+    return _transformers_helpers().crop_past_key_values(cache, length)
 
 
 def _prefill_for_decode(model, input_ids, attention_mask):
-    """Prefill the prompt once and return (kv_cache, first-greedy-token seed).
-
-    The prefill is deliberately outside the power-sampler window: the measured
-    loop only consumes the cached prefix and decodes new tokens.
-    """
-    out = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=True)
-    cache = getattr(out, "past_key_values", None)
-    if cache is None:
-        raise RuntimeError("model did not return a KV cache (use_cache=True)")
-    seed = out.logits[:, -1, :].argmax(dim=-1, keepdim=True)
-    return cache, seed
+    """Prefill the prompt once and return (kv_cache, first-greedy-token seed)."""
+    return _transformers_helpers().prefill_for_decode(
+        model, input_ids, attention_mask)
 
 
 def _decode_cached(model, cache, seed_token, prompt_len, tokens, batch_size, torch):
-    """Generate exactly ``tokens`` greedy tokens per sequence from a cached prompt.
-
-    The prefill's greedy argmax is the first generated token, so only
-    ``tokens - 1`` further forward passes are needed. Each step feeds one new
-    token with explicit position_ids/attention_mask, matching a single-stream
-    ``model.generate`` decode pass without re-running the prompt prefill. The
-    cache is rewound to ``prompt_len`` first so repeated iterations all decode
-    from the same prefill state. Returns ``(cache, last_token, tokens_generated)``.
-    """
-    cache = _crop_past_key_values(cache, prompt_len)
-    next_token = seed_token
-    steps = max(int(tokens) - 1, 0)
-    for step in range(steps):
-        position_ids = torch.full(
-            (batch_size, 1), prompt_len + step, dtype=torch.long,
-            device=next_token.device)
-        attention_mask = torch.ones(
-            (batch_size, prompt_len + step + 1), dtype=torch.long,
-            device=next_token.device)
-        out = model(input_ids=next_token, attention_mask=attention_mask,
-                    position_ids=position_ids, past_key_values=cache,
-                    use_cache=True)
-        cache = out.past_key_values
-        next_token = out.logits[:, -1, :].argmax(dim=-1, keepdim=True)
-    return cache, next_token, max(int(tokens), 0) * int(batch_size)
+    """Generate exactly ``tokens`` greedy tokens per sequence from a cached prompt."""
+    return _transformers_helpers().decode_cached(
+        model, cache, seed_token, prompt_len, tokens, batch_size, torch)
 
 
 def measure_once(model_name, precision, batch_size, tokens, iterations, warmup, hz,
                  quality=None, trace=False, context_length=2048, thermal_mode="cold",
-                 cooldown_idle=None, cooldown_max_s=DEFAULT_COOLDOWN_MAX_S):
+                 cooldown_idle=None, cooldown_max_s=DEFAULT_COOLDOWN_MAX_S,
+                 backend="transformers"):
     """Load, (quantize,) warm up, then measure energy over `iterations` decode runs.
 
-    The prompt is prefilled once outside the power-sampler window; each measured
-    iteration decodes ``tokens`` new tokens from that cached prefix (KV-cache
-    reuse, no per-iteration prefill), so the reported energy is decode-only.
+    Inference runs through the selected adapter (default: ``transformers``,
+    extracted into ``adapters/transformers_adapter.py``). On the Transformers
+    reference path the prompt is prefilled once outside the power-sampler
+    window and each measured iteration decodes ``tokens`` new tokens from that
+    cached prefix (KV-cache reuse, no per-iteration prefill), so the reported
+    energy is decode-only.
 
     Raises PowerUnsupportedError if the card cannot report power, so the caller can
     fall back to the published-dataset reference path instead of crashing.
@@ -1106,9 +1060,8 @@ def measure_once(model_name, precision, batch_size, tokens, iterations, warmup, 
     protocol 4.6.2's enforced cooldown runs before every arm (up to
     ``cooldown_max_s`` seconds) and its outcome lands in the thermal block.
     """
-    import torch
+    adapter = _load_adapter(backend)
     import pynvml
-    from transformers import AutoModelForCausalLM, AutoTokenizer
 
     pynvml.nvmlInit()
     try:
@@ -1117,7 +1070,7 @@ def measure_once(model_name, precision, batch_size, tokens, iterations, warmup, 
         _assert_power_readable(pynvml, handle)
         return _measure_with_handle(
             pynvml, handle, gpu_name, model_name, precision, batch_size,
-            tokens, iterations, warmup, hz, torch, AutoModelForCausalLM, AutoTokenizer,
+            tokens, iterations, warmup, hz, adapter,
             quality=quality, trace=trace, context_length=context_length,
             thermal_mode=thermal_mode, cooldown_idle=cooldown_idle,
             cooldown_max_s=cooldown_max_s)
@@ -1129,8 +1082,8 @@ def measure_once(model_name, precision, batch_size, tokens, iterations, warmup, 
 
 
 def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_size,
-                         tokens, iterations, warmup, hz, torch,
-                         AutoModelForCausalLM, AutoTokenizer, quality=None, trace=False,
+                         tokens, iterations, warmup, hz, adapter,
+                         quality=None, trace=False,
                          context_length=2048, thermal_mode="cold",
                          cooldown_idle=None, cooldown_max_s=DEFAULT_COOLDOWN_MAX_S):
     # Enforced cooldown first (4.6.2), then thermal start-of-run reading.
@@ -1147,71 +1100,78 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
     # give_up_after=0: the tracer is context, not a headline — it keeps
     # retrying through an outage so a transient NVML hiccup does not truncate
     # the whole-run sidecar after the window has already passed.
-    tracer = PowerSampler(handle, hz=pace_hz, give_up_after=0) if trace else None
+    tracer = None
+    sampler = None
     phases = {}
     result = None
+    _ensure_repo_on_path()
+    from adapters import REFERENCE_ENGINE, verify as adapter_verify
+    from adapters.transformers_adapter import DEFAULT_PROMPT_TEXT
+
+    use_cached_decode = (
+        callable(getattr(adapter, "prepare_decode", None))
+        and callable(getattr(adapter, "decode_cached_step", None))
+    )
     try:
-        if tracer:
-            tracer.start()
+        if trace:
+            t_sampler = PowerSampler(handle, hz=pace_hz, give_up_after=0)
+            t_sampler.start()
+            tracer = t_sampler
             phases["trace_start_s"] = 0.0
             phases["load_start_s"] = tracer.elapsed()
-        tok = AutoTokenizer.from_pretrained(model_name)
-        if tok.pad_token is None:
-            tok.pad_token = tok.eos_token
-        kwargs = {"torch_dtype": torch.float16, "device_map": "cuda"}
-        qc = _quant_config(precision)
-        if qc is not None:
-            kwargs["quantization_config"] = qc
-        model = AutoModelForCausalLM.from_pretrained(model_name, **kwargs)
-        model.eval()
+
+        adapter.load(model_name, precision)
         if tracer:
             phases["model_ready_s"] = tracer.elapsed()
 
-        max_pos = getattr(getattr(model, "config", None), "max_position_embeddings", None)
-        if max_pos and context_length > max_pos:
-            print("[ecocompute-mlcube] context_length=%d exceeds the model's maximum "
-                  "(%d); clamping to %d" % (context_length, max_pos, max_pos),
-                  file=sys.stderr)
-            context_length = max_pos
-        # The probe text is deliberately repeated to reach the target length: a
-        # fixed probe keeps runs comparable (no corpus-dependent variance).
-        ids = _fit_prompt_to_context_length(
-            tok, "Explain in detail how large language models work.", context_length)
-        input_ids = torch.tensor([ids] * batch_size, dtype=torch.long).to("cuda")
-        attention_mask = torch.ones_like(input_ids)
-        prompt_len = int(input_ids.shape[1])
-
-        # Decode-only protocol: prefill the prompt once (outside the sampler
-        # window), then decode from its KV cache. Warm-up uses the same cached
-        # path as the measured loop so its kernels are the ones warmed.
-        with torch.no_grad():
-            cache, seed_token = _prefill_for_decode(model, input_ids, attention_mask)
+        prompts = [DEFAULT_PROMPT_TEXT] * int(batch_size)
+        if use_cached_decode:
+            # Decode-only protocol: prefill the prompt once (outside the sampler
+            # window), then decode from its KV cache. Warm-up uses the same cached
+            # path as the measured loop so its kernels are the ones warmed.
+            context_length = adapter.prepare_decode(
+                DEFAULT_PROMPT_TEXT, context_length, batch_size)
             for _ in range(warmup):
-                cache, _, _ = _decode_cached(
-                    model, cache, seed_token, prompt_len, tokens, batch_size, torch)
-            _crop_past_key_values(cache, prompt_len)
-        torch.cuda.synchronize()
+                adapter.decode_cached_step(tokens)
+            if callable(getattr(adapter, "rewind_cache", None)):
+                adapter.rewind_cache()
+        else:
+            for _ in range(warmup):
+                adapter.generate(prompts, tokens)
+        adapter.synchronize()
         if tracer:
             phases["warmup_end_s"] = tracer.elapsed()
 
         if tracer:
             phases["measure_start_s"] = tracer.elapsed()
-        sampler = PowerSampler(
+        w_sampler = PowerSampler(
             handle, hz=pace_hz,
             temp_reader=lambda: _read_gpu_temperature(pynvml, handle))
-        sampler.start()
+        w_sampler.start()
+        sampler = w_sampler
         t0 = time.monotonic()
         total_new = 0
-        with torch.no_grad():
-            for _ in range(iterations):
-                cache, _, new_tokens = _decode_cached(
-                    model, cache, seed_token, prompt_len, tokens, batch_size, torch)
-                total_new += new_tokens
-                if sampler.error:
-                    # Telemetry died mid-window; stop burning GPU time on a run
-                    # that can no longer produce a valid integral.
-                    break
-        torch.cuda.synchronize()
+        for _ in range(iterations):
+            if use_cached_decode:
+                new_tokens = adapter.decode_cached_step(tokens)
+            else:
+                gen = adapter.generate(prompts, tokens)
+                # Runner-authoritative token cross-check (acceptance A2,
+                # docs/backends.md): re-tokenize non-reference engine outputs.
+                tok = getattr(adapter, "tokenizer", None)
+                if tok is not None and callable(getattr(tok, "encode", None)):
+                    mismatches = adapter_verify.check_generated_tokens(
+                        tok, gen.texts, gen.new_tokens)
+                    if mismatches:
+                        raise RuntimeError(
+                            "token_count_mismatch: %s" % mismatches[0].detail)
+                new_tokens = gen.new_tokens
+            total_new += new_tokens
+            if sampler.error:
+                # Telemetry died mid-window; stop burning GPU time on a run
+                # that can no longer produce a valid integral.
+                break
+        adapter.synchronize()
         wall = time.monotonic() - t0
         sampler.stop()
         if tracer:
@@ -1232,14 +1192,16 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
         joules = sampler.energy_joules()
 
         # Quality is scored only now, with the sampler stopped: a forward pass inside
-        # the window would be charged to the decode measurement.
+        # the window would be charged to the decode measurement. Non-Transformers
+        # adapters without a compatible forward pass omit quality rather than
+        # fabricating one (docs/backends.md).
         quality_result = None
-        if quality:
+        if quality and getattr(adapter, "model", None) is not None and getattr(adapter, "tokenizer", None) is not None and getattr(adapter, "torch", None) is not None:
             if tracer:
                 phases["quality_start_s"] = tracer.elapsed()
             t_q = time.monotonic()
             try:
-                quality_result = perplexity(model, tok, quality["text"], torch,
+                quality_result = perplexity(adapter.model, adapter.tokenizer, quality["text"], adapter.torch,
                                             seq_len=quality.get("seq_len") or DEFAULT_QUALITY_SEQ_LEN)
                 quality_result["seconds"] = round(time.monotonic() - t_q, 2)
             except Exception as e:  # OOM, unsupported head, anything — energy still stands
@@ -1286,9 +1248,21 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
                 "steady_state_reached": False,
             },
         }
+        eng_name = getattr(adapter, "engine_name", "")
+        if eng_name and eng_name != REFERENCE_ENGINE:
+            result["engine"] = {
+                "name": eng_name,
+                "version": getattr(adapter, "engine_version", "") or "unknown",
+            }
     finally:
+        if sampler is not None:
+            sampler.stop()
         if tracer is not None:
             tracer.stop()
+        try:
+            adapter.close()
+        except Exception:
+            pass
     # Reached only on success (an exception propagates past here): attach the
     # trace after it has been stopped, so trace_end_s is the real recording end.
     if tracer is not None:
@@ -1740,6 +1714,8 @@ def build_report(p, measured, ref, fp16_measured=None, measure_error=None,
         quality = build_quality(p, measured, fp16_measured)
         if quality:
             report["quality"] = quality
+        if measured.get("engine"):
+            report["engine"] = measured["engine"]
     else:
         if measure_error:
             source = "ecocompute-dataset (on-device measurement failed)"
@@ -1786,8 +1762,8 @@ def load_params(args):
     # --model is an alias for --model_name (docker-run / dev convenience)
     if getattr(args, "model", None):
         p["model_name"] = args.model
-    for k in ("model_name", "precision", "gpu_arch"):
-        if getattr(args, k):
+    for k in ("model_name", "precision", "gpu_arch", "backend"):
+        if getattr(args, k, None):
             p[k] = getattr(args, k)
     for k in ("batch_size", "params_b", "tokens", "iterations", "warmup",
               "sample_rate_hz", "context_length", "quality_seq_len"):
@@ -1807,6 +1783,7 @@ def load_params(args):
     if getattr(args, "power_trace", False):
         p["power_trace"] = True
     p.setdefault("model_name", "TinyLlama/TinyLlama-1.1B-Chat-v1.0")
+    p.setdefault("backend", "transformers")
     p.setdefault("precision", "NF4")
     p.setdefault("gpu_arch", "auto")
     p.setdefault("batch_size", 1)
@@ -1998,6 +1975,9 @@ def resolve_quality(p):
 
 def run(args):
     p = load_params(args)
+    # Validate backend selection up front (lazy import; rejects unknown or
+    # unimplemented backend names before any model download or fallback).
+    _load_adapter(p["backend"])
     os.makedirs(args.output_dir, exist_ok=True)
     resolve_arch(p)
     amd_gpu = None if args.dry_run else probe_amd_gpu_name()
@@ -2060,13 +2040,16 @@ def run(args):
         results = {}
         for role, precision in arms:
             try:
+                measure_kwargs = {}
+                if p.get("backend", "transformers") != "transformers":
+                    measure_kwargs["backend"] = p["backend"]
                 results[role] = measure_once(
                     p["model_name"], precision, int(p["batch_size"]),
                     int(p["tokens"]), int(p["iterations"]), int(p["warmup"]),
                     int(p["sample_rate_hz"]), quality=quality, trace=trace,
                     context_length=int(p.get("context_length", 2048)),
                     thermal_mode=thermal_mode, cooldown_idle=cooldown_idle,
-                    cooldown_max_s=cooldown_max_s)
+                    cooldown_max_s=cooldown_max_s, **measure_kwargs)
             except Exception as e:  # NVML/driver/arch/OOM issue -> per-arm fallback
                 arm_errors[role] = str(e)
                 if role == "fp16":
@@ -2324,6 +2307,9 @@ def _add_run_args(parser):
     parser.add_argument("--output_dir", default="workspace/outputs")
     parser.add_argument("--model_name", default=None)
     parser.add_argument("--model", default=None, help="alias for --model_name")
+    parser.add_argument("--backend", default=None,
+                        help="inference backend adapter (default: transformers; "
+                             "see docs/backends.md)")
     parser.add_argument("--precision", default=None, choices=[None, "FP16", "NF4", "INT8"])
     parser.add_argument("--gpu_arch", default=None,
                        help="turing | ampere | ada | hopper | blackwell, or "
