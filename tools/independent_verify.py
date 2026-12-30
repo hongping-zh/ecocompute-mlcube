@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""Clean-room, zero-dependency Protocol v1.2 & L0 power-trace verifier.
+"""Code-disjoint, zero-dependency Protocol v1.2 & L0 power-trace cross-check.
 
 Implements the follow-up called out in README.md and TECHNICAL.md
-("Certificates, not proofs"): an independent re-implementation of every
-EcoCompute Protocol v1.1/v1.2 MUST clause and L0 sidecar re-derivation
+("Certificates, not proofs"): a code-disjoint third-party cross-check of
+every EcoCompute Protocol v1.1/v1.2 MUST clause and L0 sidecar re-derivation
 using only the Python standard library — sharing no code path with
 ``tools/validate.py``, ``entrypoint.py``, or ``jsonschema``.
 
-What this tool proves (and what it does not):
-  - It independently re-checks structural validity against the JSON schema,
-    cross-field semantic rules (basis/source lockstep, window_class,
-    protocol_version floor, workload/engine relabelling, thermal and quality
-    constraints), and L0 sidecar integrity (co-location, raw-byte SHA-256,
-    byte size, row count, achieved sample rate, ``trapezoid-csv-v1``
-    re-integration, and per-arm headline closure).
-  - Like ``tools/validate.py``, it verifies certificate self-consistency
-    against the bytes on disk — it does not prove physical truth outside
-    the recorded trace.
+What this tool checks (and what it does not):
+  - It re-checks structural validity against the JSON schema, cross-field
+    semantic rules (basis/source lockstep, window_class, protocol_version
+    floor, workload/engine relabelling, thermal and quality constraints),
+    and L0 sidecar integrity (co-location, raw-byte SHA-256, byte size,
+    row count, achieved sample rate, ``trapezoid-csv-v1`` re-integration,
+    and per-arm headline closure).
+  - Like ``tools/validate.py``, it cross-checks certificate arithmetic
+    self-consistency against the bytes on disk — it does not prove physical
+    truth outside the recorded trace.
 
 Verdict ladder (matching the protocol specification):
   schema-invalid       fails JSON Schema structure check (exit 2)
@@ -106,7 +106,7 @@ class L0SidecarAudit:
 
 @dataclasses.dataclass(frozen=True)
 class VerificationSummary:
-    """Structured result of independent verification."""
+    """Structured result of the code-disjoint cross-check."""
 
     verdict: str
     findings: tuple[ClauseFinding, ...]
@@ -172,14 +172,14 @@ def _expected_l0_roles(report: dict[str, Any], files: list[Any]) -> list[str]:
     return roles
 
 
-# ---------------------------------------- Layer 1: Clean-room JSON Schema ---
+# ------------------------------------ Layer 1: Code-disjoint JSON Schema ---
 
 _SCHEMA_TYPE_CHECKERS = {
     "object": lambda x: isinstance(x, dict),
     "array": lambda x: isinstance(x, list),
     "string": lambda x: isinstance(x, str),
     "boolean": lambda x: isinstance(x, bool),
-    "integer": lambda x: isinstance(x, int) and not isinstance(x, bool),
+    "integer": _is_whole_number,
     "number": lambda x: isinstance(x, (int, float)) and not isinstance(x, bool),
     "null": lambda x: x is None,
 }
@@ -210,7 +210,7 @@ def _json_equal(lhs: Any, rhs: Any) -> bool:
 
 def check_schema_structure(instance: Any, schema: dict[str, Any],
                            pointer: str = "") -> list[str]:
-    """Independently verify ``instance`` against Draft-07 ``schema``.
+    """Cross-check ``instance`` against Draft-07 ``schema``.
 
     Fails closed on any assertion keyword not implemented here so future
     schema tightenings cannot silently slip past.
@@ -292,13 +292,15 @@ def check_schema_structure(instance: Any, schema: dict[str, Any],
     return errors
 
 
-# ------------------------------------ Layer 2: Clean-room CSV & Quadrature --
+# -------------------------------- Layer 2: Code-disjoint CSV & Quadrature --
 
 def read_power_csv(raw_bytes: bytes) -> list[tuple[float, float]] | None:
-    """Parse raw sidecar bytes as a ``t_s,power_w`` CSV using stdlib ``csv``.
+    """Parse raw sidecar bytes as an unquoted ``t_s,power_w`` CSV via stdlib ``csv``.
 
     Digest verification always runs over ``raw_bytes`` first (no CRLF
-    normalization). Parsing accepts LF or CRLF once bytes are authenticated.
+    normalization). Parsing accepts LF or CRLF once bytes are authenticated,
+    rejects quoted fields (``quoting=csv.QUOTE_NONE``) to match the plain
+    numeric sidecar contract, and rejects non-finite (NaN/Inf) values.
     Returns None if UTF-8 decoding, header check, or finite float parsing fails.
     """
     try:
@@ -308,7 +310,7 @@ def read_power_csv(raw_bytes: bytes) -> list[tuple[float, float]] | None:
 
     rows: list[tuple[float, float]] = []
     header_checked = False
-    reader = csv.reader(io.StringIO(text, newline=""))
+    reader = csv.reader(io.StringIO(text, newline=""), quoting=csv.QUOTE_NONE)
     for raw_row in reader:
         if not raw_row or all(not cell.strip() for cell in raw_row):
             continue
@@ -1223,7 +1225,7 @@ def verify_report_detailed(
     profile: str = "v1.1-core",
     report_dir: Path | None = None,
 ) -> VerificationSummary:
-    """Independently verify ``report`` and return structured verdict + audit data."""
+    """Cross-check ``report`` and return structured verdict + audit data."""
     if profile not in SUPPORTED_PROFILES:
         raise ValueError(f"unknown profile {profile!r}; expected one of {SUPPORTED_PROFILES}")
 
@@ -1298,7 +1300,7 @@ class _Exit64Parser(argparse.ArgumentParser):
 def main(argv: list[str] | None = None) -> int:
     parser = _Exit64Parser(
         prog="independent_verify.py",
-        description="Clean-room zero-dependency EcoCompute Protocol v1.2 & L0 verifier",
+        description="Code-disjoint zero-dependency EcoCompute Protocol v1.2 & L0 cross-check",
     )
     parser.add_argument("report", help="path to an energy.json report")
     parser.add_argument(
@@ -1333,7 +1335,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.json:
         payload = {
-            "verifier": "independent-clean-room-stdlib",
+            "verifier": "code-disjoint-stdlib-crosscheck",
             "report": args.report,
             "profile": args.profile,
             "verdict": summary.verdict,
@@ -1344,7 +1346,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(payload, indent=2))
     else:
         sv = report.get("schema_version", "?") if isinstance(report, dict) else "?"
-        print(f"== EcoCompute independent verification ({args.profile}) ==")
+        print(f"== EcoCompute code-disjoint cross-check ({args.profile}) ==")
         print(f"schema-valid:        {'yes' if summary.verdict != 'schema-invalid' else 'no'} ({sv})")
         if summary.verdict == "schema-invalid":
             print(f"schema error:        {violations[0]}")

@@ -1,13 +1,14 @@
-"""Differential & clean-room tests for tools/independent_verify.py.
+"""Differential & code-disjoint cross-check tests for tools/independent_verify.py.
 
 Verifies two properties:
-1. Independence: ``tools/independent_verify.py`` uses strictly the Python
-   standard library (runs under ``python -S``) and shares zero imports with
-   ``tools/validate.py``, ``entrypoint.py``, or ``jsonschema``.
+1. Code-disjoint isolation: ``tools/independent_verify.py`` uses strictly the
+   Python standard library (runs under ``python -S``) and shares zero imports
+   with ``tools/validate.py``, ``entrypoint.py``, or ``jsonschema``.
 2. Differential agreement: across every shipped example, every test fixture,
    and an adversarial mutation suite spanning Protocol v1.1/v1.2 and L0
-   power-trace verification, ``independent_verify`` and ``validate`` reach
-   identical verdicts and flag the exact same protocol clause sets.
+   power-trace cross-checking, ``independent_verify`` and ``validate`` reach
+   identical verdicts and flag the exact same protocol clause sets (with known
+   non-finite CSV divergence explicitly covered).
 """
 from __future__ import annotations
 
@@ -156,9 +157,9 @@ def _make_full_l0_report(tmp_path: Path, *, crlf: bool = False,
     return r, tmp_path
 
 
-# --- 1. Clean-room isolation & zero third-party dependencies ----------------
+# --- 1. Code-disjoint isolation & zero third-party dependencies -------------
 
-def test_clean_room_imports_stdlib_only_and_no_validate_import():
+def test_code_disjoint_imports_stdlib_only_and_no_validate_import():
     """AST check: independent_verify.py must NEVER import validate, entrypoint,
     or any non-stdlib module."""
     source = (TOOLS / "independent_verify.py").read_text(encoding="utf-8")
@@ -194,7 +195,7 @@ def test_runs_under_python_dash_s_without_site_packages():
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     payload = json.loads(proc.stdout)
-    assert payload["verifier"] == "independent-clean-room-stdlib"
+    assert payload["verifier"] == "code-disjoint-stdlib-crosscheck"
     assert payload["verdict"] == "dataset-eligible"
     assert payload["violations"] == []
     assert len(payload["l0_audit"]) == 2
@@ -372,6 +373,70 @@ def test_corrupt_csv_even_with_matching_digest_caught_identically(tmp_path):
     _assert_differential_match(r, "v1.1-core", d,
                                expected_verdict="schema-valid",
                                expected_clauses={"7.6"})
+
+
+@pytest.mark.parametrize("case,csv_body", [
+    ("quoted_header", '"t_s","power_w"\n0.000,100.000\n0.100,100.000\n'),
+    ("quoted_values", 't_s,power_w\n"0.000","100.000"\n"0.100","100.000"\n'),
+    ("quoted_single_cell", 't_s,power_w\n0.000,"100.000"\n0.100,100.000\n'),
+])
+def test_quoted_csv_sidecar_rejected_identically(tmp_path, case, csv_body):
+    """Both validators reject quoted fields in plain numeric sidecar CSVs."""
+    d = tmp_path / case
+    r, _ = _make_full_l0_report(d)
+    raw = csv_body.encode("utf-8")
+    assert iv.read_power_csv(raw) is None
+    assert ref_val._parse_trace_rows(raw) is None
+    (d / "power_trace_measure.csv").write_bytes(raw)
+    r["power_trace"]["files"][0]["sha256"] = hashlib.sha256(raw).hexdigest()
+    r["power_trace"]["files"][0]["bytes"] = len(raw)
+    _assert_differential_match(r, "v1.1-core", d,
+                               expected_verdict="schema-valid",
+                               expected_clauses={"7.6"})
+
+
+@pytest.mark.parametrize("bad_token", ["nan", "NaN", "inf", "-inf"])
+def test_non_finite_csv_sidecar_fails_closed(tmp_path, bad_token):
+    """Non-finite sidecar values (NaN/Inf) with consistent sha256/bytes fail closed
+    in independent_verify (§4.7.6).
+
+    Note: tools/validate.py's _parse_trace_rows() currently parses float('nan')
+    without a math.isfinite() guard, causing abs(nan - declared) > 1e-6 to
+    evaluate False and silently lose the §4.7.6 violation on NaN. We keep
+    validate.py untouched here (hardened separately) while verifying both the
+    fail-closed rejection in independent_verify and the differential inf/nan
+    behavior.
+    """
+    d = tmp_path / bad_token.replace("-", "neg_")
+    r, _ = _make_full_l0_report(d)
+    csv_path = d / "power_trace_measure.csv"
+    lines = csv_path.read_text(encoding="utf-8").splitlines()
+    # Replace one interior power sample with a non-finite literal while keeping
+    # sha256, bytes, and row count completely consistent.
+    mid = len(lines) // 2
+    t_str, _ = lines[mid].split(",")
+    lines[mid] = f"{t_str},{bad_token}"
+    raw = ("\n".join(lines) + "\n").encode("utf-8")
+    csv_path.write_bytes(raw)
+    r["power_trace"]["files"][0]["sha256"] = hashlib.sha256(raw).hexdigest()
+    r["power_trace"]["files"][0]["bytes"] = len(raw)
+
+    assert iv.read_power_csv(raw) is None
+    ind_v, ind_viol, _ = iv.verify_report(r, SCHEMA, "v1.1-core", d)
+    assert ind_v == "schema-valid", (bad_token, ind_v, ind_viol)
+    assert "7.6" in _clauses(ind_viol), (bad_token, ind_viol)
+
+    ref_v, ref_viol, _ = ref_val.validate_report(r, SCHEMA, "v1.1-core", d)
+    if bad_token.lower() != "nan":
+        # +/-inf produces abs(inf - declared) > 1e-6 == True in validate.py too
+        assert ref_v == "schema-valid", (bad_token, ref_v, ref_viol)
+        assert "7.6" in _clauses(ref_viol), (bad_token, ref_viol)
+    else:
+        # Either unpatched validate.py misses NaN (protocol-conformant) or a
+        # future fail-closed validate.py catches it (schema-valid + §4.7.6).
+        assert ref_v in ("protocol-conformant", "schema-valid"), (ref_v, ref_viol)
+        if ref_v == "schema-valid":
+            assert "7.6" in _clauses(ref_viol), ref_viol
 
 
 def test_sidecar_achieved_rate_violations_agree(tmp_path):
@@ -613,7 +678,28 @@ def test_schema_invalid_mutations_agree(bad_mut):
                                expected_verdict="schema-invalid")
 
 
-def test_clean_room_schema_checker_fails_closed_on_unknown_keyword():
+def test_draft07_integer_accepts_whole_number_floats_and_rejects_fractions():
+    """Draft-07 JSON Schema `integer` accepts zero-fractional floats like 2560.0
+    and rejects fractional floats (2560.5) and booleans identically to jsonschema."""
+    r_whole = _base_conformant()
+    r_whole["results"]["tokens_generated"] = 2560.0
+    _assert_differential_match(r_whole, "v1.1-core", FIXTURES,
+                               expected_verdict="protocol-conformant")
+    _assert_differential_match(r_whole, "dataset-eligible", FIXTURES,
+                               expected_verdict="dataset-eligible")
+
+    r_frac = _base_conformant()
+    r_frac["results"]["tokens_generated"] = 2560.5
+    _assert_differential_match(r_frac, "v1.1-core", FIXTURES,
+                               expected_verdict="schema-invalid")
+
+    r_bool = _base_conformant()
+    r_bool["results"]["tokens_generated"] = True
+    _assert_differential_match(r_bool, "v1.1-core", FIXTURES,
+                               expected_verdict="schema-invalid")
+
+
+def test_code_disjoint_schema_checker_fails_closed_on_unknown_keyword():
     errs = iv.check_schema_structure({"x": 1}, {"type": "object", "maxProperties": 1})
     assert errs and "unsupported schema keyword" in errs[0]
 
