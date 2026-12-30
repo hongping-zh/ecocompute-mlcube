@@ -45,14 +45,20 @@ class FakeAdapter(AdapterBase):
 
     engine_name = "fake"
     engine_version = "1"
+    engine_backend = "cpu"
+    tokenizer_source = "in-repo-fake"
+    tokenizer_verified_against_hf = False
+    sync_mechanism = "synchronous-cpu"
 
     SUPPORTED_PRECISIONS = ("FP16", "NF4", "INT8")
 
-    def __init__(self):
+    def __init__(self, max_context_length: int | None = None):
         self.tokenizer = FakeTokenizer()
         self.loaded = False
         self.closed = False
         self.sync_count = 0
+        self.max_context_length = max_context_length
+        self.model_format: str | None = None
         self._model_name = None
         self._precision = None
 
@@ -63,6 +69,7 @@ class FakeAdapter(AdapterBase):
                 f"got {precision!r}")
         self._model_name = model_name
         self._precision = precision
+        self.model_format = f"fake-{precision.lower()}"
         self.loaded = True
         self.closed = False
         return self

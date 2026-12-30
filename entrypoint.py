@@ -1081,6 +1081,54 @@ def measure_once(model_name, precision, batch_size, tokens, iterations, warmup, 
             pass
 
 
+def _fit_generic_prompt(tok, text, context_length):
+    """Fit ``text`` to ``context_length`` tokens for a non-reference adapter (A5).
+
+    Uses ``tok.encode`` + ``tok.decode`` when available so the prompt passed to
+    ``adapter.generate()`` spans the requested context length; if ``decode`` is
+    not provided, returns the original text and its true encoded token count so
+    the reported ``context_length`` stays honest rather than nominal.
+    """
+    ids = tok.encode(text)
+    if not ids:
+        raise ValueError("adapter tokenizer produced no tokens for the measurement prompt")
+    if callable(getattr(tok, "decode", None)):
+        reps = (context_length + len(ids) - 1) // len(ids)
+        fitted = tok.decode((ids * reps)[:context_length])
+        return fitted, len(tok.encode(fitted))
+    return text, len(ids)
+
+
+def _build_engine_provenance(adapter, eng_name):
+    """Assemble the schema 1.3-r6 ``engine`` block (acceptance A4)."""
+    engine = {
+        "name": eng_name,
+        "version": str(getattr(adapter, "engine_version", "") or "unknown"),
+    }
+    backend = getattr(adapter, "engine_backend", None)
+    if isinstance(backend, str) and backend.strip():
+        engine["backend"] = backend.strip()
+    model_format = getattr(adapter, "model_format", None)
+    if isinstance(model_format, str) and model_format.strip():
+        engine["model_format"] = model_format.strip()
+    artifact = getattr(adapter, "model_artifact", None)
+    if isinstance(artifact, dict) and artifact:
+        engine["model_artifact"] = dict(artifact)
+    tok_source = getattr(adapter, "tokenizer_source", None)
+    tok_verified = getattr(adapter, "tokenizer_verified_against_hf", None)
+    tok_block = {}
+    if isinstance(tok_source, str) and tok_source.strip():
+        tok_block["source"] = tok_source.strip()
+    if isinstance(tok_verified, bool):
+        tok_block["verified_against_hf"] = tok_verified
+    if tok_block:
+        engine["tokenizer"] = tok_block
+    sync_mech = getattr(adapter, "sync_mechanism", None)
+    if isinstance(sync_mech, str) and sync_mech.strip():
+        engine["sync"] = sync_mech.strip()
+    return engine
+
+
 def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_size,
                          tokens, iterations, warmup, hz, adapter,
                          quality=None, trace=False,
@@ -1112,6 +1160,18 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
         callable(getattr(adapter, "prepare_decode", None))
         and callable(getattr(adapter, "decode_cached_step", None))
     )
+    eng_name = str(getattr(adapter, "engine_name", "") or "").strip()
+    if not eng_name:
+        raise ValueError(
+            "adapter %s must declare a non-empty engine_name (see docs/backends.md)"
+            % type(adapter).__name__
+        )
+    if eng_name != REFERENCE_ENGINE and precision in ("NF4", "INT8"):
+        raise ValueError(
+            "non-reference engine %r cannot use bitsandbytes reference-stack "
+            "precision label %r (Protocol §4.3.2 relabelling ban; use FP16 or "
+            "a backend-native precision label)" % (eng_name, precision)
+        )
     try:
         if trace:
             t_sampler = PowerSampler(handle, hz=pace_hz, give_up_after=0)
@@ -1124,7 +1184,6 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
         if tracer:
             phases["model_ready_s"] = tracer.elapsed()
 
-        prompts = [DEFAULT_PROMPT_TEXT] * int(batch_size)
         if use_cached_decode:
             # Decode-only protocol: prefill the prompt once (outside the sampler
             # window), then decode from its KV cache. Warm-up uses the same cached
@@ -1136,6 +1195,30 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
             if callable(getattr(adapter, "rewind_cache", None)):
                 adapter.rewind_cache()
         else:
+            # Acceptance A2 (docs/backends.md): non-reference adapters must
+            # expose a tokenizer with encode() for runner-authoritative token
+            # re-verification — fail closed rather than silently skipping A2.
+            tok = getattr(adapter, "tokenizer", None)
+            if tok is None or not callable(getattr(tok, "encode", None)):
+                raise RuntimeError(
+                    "non-reference adapter %r lacks tokenizer.encode required "
+                    "for runner-authoritative A2 token verification" % eng_name
+                )
+            # Acceptance A5: clamp to adapter max context (if declared) and fit
+            # the prompt so the recorded context_length matches what ran.
+            max_ctx = getattr(adapter, "max_context_length", None)
+            if max_ctx is None:
+                max_ctx = getattr(getattr(getattr(adapter, "model", None),
+                                          "config", None),
+                                  "max_position_embeddings", None)
+            if max_ctx and context_length > max_ctx:
+                print("[ecocompute-mlcube] context_length=%d exceeds the adapter "
+                      "maximum (%d); clamping to %d" % (context_length, max_ctx, max_ctx),
+                      file=sys.stderr)
+                context_length = int(max_ctx)
+            fitted_prompt, context_length = _fit_generic_prompt(
+                tok, DEFAULT_PROMPT_TEXT, context_length)
+            prompts = [fitted_prompt] * int(batch_size)
             for _ in range(warmup):
                 adapter.generate(prompts, tokens)
         adapter.synchronize()
@@ -1158,13 +1241,11 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
                 gen = adapter.generate(prompts, tokens)
                 # Runner-authoritative token cross-check (acceptance A2,
                 # docs/backends.md): re-tokenize non-reference engine outputs.
-                tok = getattr(adapter, "tokenizer", None)
-                if tok is not None and callable(getattr(tok, "encode", None)):
-                    mismatches = adapter_verify.check_generated_tokens(
-                        tok, gen.texts, gen.new_tokens)
-                    if mismatches:
-                        raise RuntimeError(
-                            "token_count_mismatch: %s" % mismatches[0].detail)
+                mismatches = adapter_verify.check_generated_tokens(
+                    tok, gen.texts, gen.new_tokens)
+                if mismatches:
+                    raise RuntimeError(
+                        "token_count_mismatch: %s" % mismatches[0].detail)
                 new_tokens = gen.new_tokens
             total_new += new_tokens
             if sampler.error:
@@ -1248,21 +1329,28 @@ def _measure_with_handle(pynvml, handle, gpu_name, model_name, precision, batch_
                 "steady_state_reached": False,
             },
         }
-        eng_name = getattr(adapter, "engine_name", "")
-        if eng_name and eng_name != REFERENCE_ENGINE:
-            result["engine"] = {
-                "name": eng_name,
-                "version": getattr(adapter, "engine_version", "") or "unknown",
-            }
+        if eng_name != REFERENCE_ENGINE:
+            result["engine"] = _build_engine_provenance(adapter, eng_name)
     finally:
+        cleanup_errors = []
         if sampler is not None:
-            sampler.stop()
+            try:
+                sampler.stop()
+            except Exception as exc:
+                cleanup_errors.append(("sampler.stop", exc))
         if tracer is not None:
-            tracer.stop()
+            try:
+                tracer.stop()
+            except Exception as exc:
+                cleanup_errors.append(("tracer.stop", exc))
         try:
             adapter.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            cleanup_errors.append(("adapter.close", exc))
+        if cleanup_errors and sys.exc_info()[0] is None:
+            for label, exc in cleanup_errors:
+                print("[ecocompute-mlcube] cleanup warning (%s: %s)"
+                      % (label, exc), file=sys.stderr)
     # Reached only on success (an exception propagates past here): attach the
     # trace after it has been stopped, so trace_end_s is the real recording end.
     if tracer is not None:
@@ -1977,7 +2065,19 @@ def run(args):
     p = load_params(args)
     # Validate backend selection up front (lazy import; rejects unknown or
     # unimplemented backend names before any model download or fallback).
-    _load_adapter(p["backend"])
+    selected_adapter = _load_adapter(p["backend"])
+    selected_engine = str(getattr(selected_adapter, "engine_name", "") or "").strip()
+    if not selected_engine:
+        raise ValueError(
+            "adapter %s must declare a non-empty engine_name (see docs/backends.md)"
+            % type(selected_adapter).__name__
+        )
+    if selected_engine != "transformers" and p["precision"] in ("NF4", "INT8"):
+        raise ValueError(
+            "backend %r cannot run with bitsandbytes reference-stack precision "
+            "label %r (Protocol §4.3.2 relabelling ban; use --precision FP16)"
+            % (p["backend"], p["precision"])
+        )
     os.makedirs(args.output_dir, exist_ok=True)
     resolve_arch(p)
     amd_gpu = None if args.dry_run else probe_amd_gpu_name()

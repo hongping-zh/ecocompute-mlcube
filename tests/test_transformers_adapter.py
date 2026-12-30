@@ -534,16 +534,35 @@ def test_measure_with_handle_cleans_up_sampler_tracer_and_adapter_on_failure(mon
 def test_measure_with_handle_wires_generic_adapter_and_catches_cheater(monkeypatch):
     _wire_fake_nvml_for_handle(monkeypatch)
 
-    # Honest non-reference adapter (FakeAdapter) succeeds and records engine block
-    honest = load_adapter("fake")
+    # Honest non-reference adapter (FakeAdapter) fits context_length (A5),
+    # populates A4 engine provenance, and succeeds
+    seen_prompts = []
+
+    class _RecordingFakeAdapter(fake_mod.FakeAdapter):
+        def generate(self, prompts, tokens):
+            seen_prompts.extend(prompts)
+            return super().generate(prompts, tokens)
+
+    honest = _RecordingFakeAdapter(max_context_length=12)
     result = ecc._measure_with_handle(
         pynvml=None, handle=object(), gpu_name="Fake RTX 4090",
         model_name="fake-tiny", precision="FP16", batch_size=2,
         tokens=6, iterations=3, warmup=2, hz=10, adapter=honest,
-        quality=None, trace=False, context_length=16,
+        quality=None, trace=False, context_length=64,
     )
     assert result["tokens_generated"] == 3 * 2 * 6
-    assert result["engine"] == {"name": "fake", "version": "1"}
+    # A5: context clamped to adapter max (12) and prompts fitted to 12 tokens
+    assert result["context_length"] == 12
+    assert seen_prompts and all(len(p.split()) == 12 for p in seen_prompts)
+    # A4: full engine provenance recorded
+    assert result["engine"] == {
+        "name": "fake",
+        "version": "1",
+        "backend": "cpu",
+        "model_format": "fake-fp16",
+        "tokenizer": {"source": "in-repo-fake", "verified_against_hf": False},
+        "sync": "synchronous-cpu",
+    }
     assert honest.sync_count == 2
     assert honest.closed and not honest.loaded
     assert all(s.stopped for s in _FakePowerSampler.instances)
@@ -568,6 +587,106 @@ def test_measure_with_handle_wires_generic_adapter_and_catches_cheater(monkeypat
     assert cheater.closed and not cheater.loaded
     assert len(_FakePowerSampler.instances) == 2
     assert all(s.stopped for s in _FakePowerSampler.instances)
+
+
+def test_generic_adapter_fails_closed_without_tokenizer_or_engine_name(monkeypatch):
+    _wire_fake_nvml_for_handle(monkeypatch)
+
+    # Missing tokenizer.encode must fail closed (A2), never silently skip
+    no_tok = load_adapter("fake")
+    no_tok.tokenizer = None
+    with pytest.raises(RuntimeError, match="tokenizer.encode"):
+        ecc._measure_with_handle(
+            pynvml=None, handle=object(), gpu_name="Fake RTX 4090",
+            model_name="fake-tiny", precision="FP16", batch_size=1,
+            tokens=4, iterations=1, warmup=0, hz=10, adapter=no_tok,
+            quality=None, trace=False, context_length=16,
+        )
+    assert no_tok.closed
+
+    # Missing engine_name must fail loudly instead of omitting the engine block
+    nameless = load_adapter("fake")
+    nameless.engine_name = ""
+    with pytest.raises(ValueError, match="non-empty engine_name"):
+        ecc._measure_with_handle(
+            pynvml=None, handle=object(), gpu_name="Fake RTX 4090",
+            model_name="fake-tiny", precision="FP16", batch_size=1,
+            tokens=4, iterations=1, warmup=0, hz=10, adapter=nameless,
+            quality=None, trace=False, context_length=16,
+        )
+
+    # Non-reference adapter with NF4/INT8 must fail loudly (§4.3.2 relabelling ban)
+    relabel = load_adapter("fake")
+    with pytest.raises(ValueError, match="relabelling ban"):
+        ecc._measure_with_handle(
+            pynvml=None, handle=object(), gpu_name="Fake RTX 4090",
+            model_name="fake-tiny", precision="NF4", batch_size=1,
+            tokens=4, iterations=1, warmup=0, hz=10, adapter=relabel,
+            quality=None, trace=False, context_length=16,
+        )
+
+
+def test_generic_adapter_without_decode_records_effective_context(monkeypatch):
+    _wire_fake_nvml_for_handle(monkeypatch)
+
+    class _EncodeOnlyTokenizer:
+        def encode(self, text):
+            return text.split()
+
+    adapter = load_adapter("fake")
+    adapter.tokenizer = _EncodeOnlyTokenizer()
+    result = ecc._measure_with_handle(
+        pynvml=None, handle=object(), gpu_name="Fake RTX 4090",
+        model_name="fake-tiny", precision="FP16", batch_size=1,
+        tokens=4, iterations=1, warmup=0, hz=10, adapter=adapter,
+        quality=None, trace=False, context_length=2048,
+    )
+    # Effective token count of DEFAULT_PROMPT_TEXT recorded instead of nominal 2048
+    assert result["context_length"] == len(adapter.tokenizer.encode(
+        "Explain in detail how large language models work."))
+
+
+def test_cleanup_unconditional_when_sampler_stop_raises(monkeypatch):
+    _wire_fake_nvml_for_handle(monkeypatch)
+
+    class _FlakyStopSampler(_FakePowerSampler):
+        def stop(self):
+            self.stopped = True
+            if self.temp_reader is not None:  # window sampler (not tracer)
+                raise RuntimeError("simulated sampler stop failure")
+
+    monkeypatch.setattr(ecc, "PowerSampler", _FlakyStopSampler)
+    adapter = load_adapter("fake")
+    with pytest.raises(RuntimeError, match="simulated sampler stop failure"):
+        ecc._measure_with_handle(
+            pynvml=None, handle=object(), gpu_name="Fake RTX 4090",
+            model_name="fake-tiny", precision="FP16", batch_size=1,
+            tokens=4, iterations=1, warmup=0, hz=10, adapter=adapter,
+            quality=None, trace=True, context_length=16,
+        )
+    # Even when window sampler.stop() raises, tracer.stop() and adapter.close() both ran
+    assert len(_FakePowerSampler.instances) == 2
+    assert all(s.stopped for s in _FakePowerSampler.instances)
+    assert adapter.closed and not adapter.loaded
+
+    # And when generate() fails AND sampler.stop() raises during finally, the
+    # original generate() error propagates while tracer.stop() + adapter.close() still run
+    class _FailingGenAdapter(fake_mod.FakeAdapter):
+        def generate(self, prompts, tokens):
+            raise RuntimeError("primary generate failure")
+
+    _FakePowerSampler.instances.clear()
+    adapter2 = _FailingGenAdapter()
+    with pytest.raises(RuntimeError, match="primary generate failure"):
+        ecc._measure_with_handle(
+            pynvml=None, handle=object(), gpu_name="Fake RTX 4090",
+            model_name="fake-tiny", precision="FP16", batch_size=1,
+            tokens=4, iterations=1, warmup=0, hz=10, adapter=adapter2,
+            quality=None, trace=True, context_length=16,
+        )
+    assert len(_FakePowerSampler.instances) == 2
+    assert all(s.stopped for s in _FakePowerSampler.instances)
+    assert adapter2.closed and not adapter2.loaded
 
 
 # --- 5. --backend CLI / YAML forwarding & backward compatibility ------------
@@ -610,6 +729,11 @@ def test_run_rejects_unknown_or_unimplemented_backend_up_front(tmp_path):
 
     with pytest.raises(NotImplementedError, match="llama.cpp"):
         ecc.run(_ns(backend="llama.cpp", output_dir=str(tmp_path), dry_run=True))
+
+    for bnb_prec in ("NF4", "INT8"):
+        with pytest.raises(ValueError, match="relabelling ban"):
+            ecc.run(_ns(backend="fake", precision=bnb_prec,
+                        output_dir=str(tmp_path), dry_run=True))
 
 
 def test_run_forwards_non_default_backend_and_preserves_reference_compat(
@@ -682,7 +806,7 @@ def test_run_failed_adapter_falls_back_honestly(tmp_path, monkeypatch):
     monkeypatch.setattr(ecc, "measure_once", boom)
 
     report = ecc.run(_ns(
-        backend="fake", precision="NF4", gpu_arch="ada", params_b=1.1,
+        backend="fake", precision="FP16", gpu_arch="ada", params_b=1.1,
         output_dir=str(tmp_path), dry_run=False,
     ))
     jsonschema.validate(report, SCHEMA)

@@ -49,6 +49,15 @@ class AdapterBase:
     #: engine version recorded in the report's engine block
     engine_version: str = ""
 
+    #: optional A4 provenance attributes (schema 1.3-r6 engine block)
+    engine_backend: str | None = None
+    model_format: str | None = None
+    model_artifact: dict[str, str] | None = None
+    tokenizer_source: str | None = None
+    tokenizer_verified_against_hf: bool | None = None
+    sync_mechanism: str | None = None
+    max_context_length: int | None = None
+
     def load(self, model_name: str, precision: str):
         """Load the model and tokenizer, validate the requested format and
         perform any quantisation or engine preparation. Raise ValueError on
