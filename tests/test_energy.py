@@ -1249,6 +1249,176 @@ def test_regression_check_grades_a_degenerate_curve_by_magnitude_within_a_stack(
     assert _run_check(tmp_path, _ampere_nf4(-10.5, bnb="0.45.5"), curves=same_stack) == 1
 
 
+# Published Ada NF4 pooled + per-card parameters from quantenergy.tech/curves.json
+# (anchor lists are trimmed subsets of the published anchors):
+# RTX 4090 (crossover 2.668B, resid_std 3.16) and RTX 4090D (resid_std 3.69)
+# disagree by ~20 pp at the same model size, inflating pooled resid_std to 11.48.
+CURVES_PER_CARD = {
+    "curves": {
+        "ada": {
+            "NF4": {"A": 54.2295, "S": 131.0936, "Nstar": 5.2846,
+                    "resid_std": 11.4822, "stack": "0.45.5",
+                    "anchors": [{"N": 3.0, "dE": 0.76, "gpu": "RTX 4090", "n": 1},
+                                {"N": 3.0, "dE": 25.22, "gpu": "RTX 4090D", "n": 2},
+                                {"N": 7.0, "dE": -28.46, "gpu": "RTX 4090", "n": 1}]},
+            "INT8": {"A": 291.8945, "S": 274.5289, "Nstar": 1.4423,
+                     "resid_std": 26.5949, "stack": "0.45.5", "anchors": []},
+        },
+    },
+    "per_card": {
+        "ada": {
+            "RTX 4090": {
+                "NF4": {"A": 46.3179, "S": 110.635, "Nstar": 3.7043,
+                        "resid_std": 3.1585, "stack": "0.45.5",
+                        "anchors": [{"N": 3.0, "dE": 0.76, "gpu": "RTX 4090", "n": 1},
+                                    {"N": 7.0, "dE": -28.46, "gpu": "RTX 4090", "n": 1}]},
+                "INT8": {"A": 291.8945, "S": 274.5289, "Nstar": 1.4423,
+                         "resid_std": 26.5949, "stack": "0.45.5", "anchors": []},
+            },
+            "RTX 4090D": {
+                "NF4": {"A": 106.0936, "S": 90.55, "Nstar": 0.381,
+                        "resid_std": 3.6947, "stack": "0.45.5",
+                        "anchors": [{"N": 3.0, "dE": 25.22, "gpu": "RTX 4090D", "n": 2}]},
+            },
+        },
+    },
+    "borrow": {},
+}
+
+
+def _ada_nf4(gpu, params_b, de, bnb="0.45.5"):
+    r = _report(de=de, bnb=bnb)
+    r["system_under_test"] = {"gpu": gpu, "gpu_arch": "ada"}
+    r["workload"] = {"params_b": params_b, "precision": "NF4", "batch_size": 1}
+    return r
+
+
+def test_regression_check_uses_per_card_curve_in_crossover_region(tmp_path, capsys):
+    # At 3.5B NF4 (between RTX 4090 crossover 2.668B and pooled Ada crossover 3.728B),
+    # RTX 4090 per-card predicts -7.43% while pooled Ada predicts +2.00%:
+    # -7.4% agrees (exit 2) instead of FLIPS (1), and +10.0% flips (exit 1).
+    assert _run_check(
+        tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090", 3.5, -7.4, bnb="0.43.3"),
+        curves=CURVES_PER_CARD) == 2
+    out = capsys.readouterr().out
+    assert "RTX 4090" in out and "curve says dE = -7.4 %" in out and "agrees" in out
+    assert _run_check(
+        tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090", 3.5, 10.0, bnb="0.43.3"),
+        curves=CURVES_PER_CARD) == 1
+
+    # RTX 4090 D predicts +25.75% (+25.7% formatted) at 3.0B: +25.0% agrees, -5.0% flips.
+    assert _run_check(
+        tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090 D", 3.0, 25.0, bnb="0.43.3"),
+        curves=CURVES_PER_CARD) == 2
+    out = capsys.readouterr().out
+    assert "RTX 4090D" in out and "curve says dE = +25.7 %" in out and "agrees" in out
+    assert _run_check(
+        tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090 D", 3.0, -5.0, bnb="0.43.3"),
+        curves=CURVES_PER_CARD) == 1
+
+
+def test_regression_check_skips_cross_stack_direction_when_anchor_and_fit_disagree(
+        tmp_path, capsys):
+    # RTX 4090 at 3.0B: smooth fit predicts -3.19%, while the published 3.0B anchor
+    # is +0.76%. Cross-stack direction is unresolved for both +3.5% (the shipped
+    # conformant-v1.1.json fixture) and -3.2%, so both exit 2 without claiming FLIPS.
+    for de in (3.5, -3.2):
+        assert _run_check(
+            tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090", 3.0, de, bnb="0.50.2"),
+            curves=CURVES_PER_CARD) == 2
+        out = capsys.readouterr().out
+        assert "RTX 4090" in out and "anchors at this size" in out
+        assert "cannot check direction" in out and "FLIPS" not in out
+
+    # Anchors at the same size that straddle or hit zero also leave sign unresolved.
+    for anchors in (
+        [{"N": 3.0, "dE": 2.0, "gpu": "RTX 4090D", "n": 1},
+         {"N": 3.0, "dE": -1.0, "gpu": "RTX 4090D", "n": 1}],
+        [{"N": 3.0, "dE": 0.0, "gpu": "RTX 4090D", "n": 1}],
+    ):
+        mixed = json.loads(json.dumps(CURVES_PER_CARD))
+        mixed["per_card"]["ada"]["RTX 4090D"]["NF4"]["anchors"] = anchors
+        assert _run_check(
+            tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090 D", 3.0, -5.0, bnb="0.43.3"),
+            curves=mixed) == 2
+        assert "cannot check direction" in capsys.readouterr().out
+
+
+def test_regression_check_grades_same_stack_against_per_card_anchor_and_band(
+        tmp_path, capsys):
+    # RTX 4090 at 3.0B: anchor +0.76%, band +-6.3 pp (2x resid_std);
+    # +20.0% is +19.2 pp (6.1x resid_std).
+    assert _run_check(
+        tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090", 3.0, 20.0),
+        curves=CURVES_PER_CARD) == 1
+    assert "OUTSIDE" in capsys.readouterr().out
+    assert _run_check(
+        tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090", 3.0, 2.0),
+        curves=CURVES_PER_CARD) == 0
+
+    # RTX 4090 D at 3.0B: anchor +25.22%, band +-7.4 pp (2x resid_std);
+    # +1.0% is -24.2 pp (6.6x resid_std).
+    assert _run_check(
+        tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090 D", 3.0, 1.0),
+        curves=CURVES_PER_CARD) == 1
+    assert "OUTSIDE" in capsys.readouterr().out
+    assert _run_check(
+        tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090 D", 3.0, 26.0),
+        curves=CURVES_PER_CARD) == 0
+
+
+def test_regression_check_card_matching_avoids_sku_variant_collisions(tmp_path):
+    cards = CURVES_PER_CARD["per_card"]["ada"]
+    assert chk.match_card(cards, "NVIDIA GeForce RTX 4090") == "RTX 4090"
+    assert chk.match_card(cards, "NVIDIA GeForce RTX 4090 D") == "RTX 4090D"
+    assert chk.match_card(cards, "NVIDIA GeForce RTX 4090D") == "RTX 4090D"
+    assert chk.match_card(cards, "NVIDIA GeForce RTX 4090 24GB") == "RTX 4090"
+    for non_match in ("NVIDIA GeForce RTX 4090 Laptop GPU",
+                      "NVIDIA GeForce RTX 4090 Ti",
+                      "NVIDIA GeForce RTX 4090 SUPER",
+                      "NVIDIA GeForce RTX 4090 Max-Q", "NVIDIA L40S"):
+        assert chk.match_card(cards, non_match) is None
+    only_4090 = {"RTX 4090": cards["RTX 4090"]}
+    assert chk.match_card(only_4090, "NVIDIA GeForce RTX 4090 D") is None
+    assert chk.match_card(only_4090, "NVIDIA GeForce RTX 4090D") is None
+    assert chk.match_card({"A800": {}}, "NVIDIA A800-SXM4-80GB") == "A800"
+    assert chk.match_card({"A10": {}}, "NVIDIA A100-SXM4-80GB") is None
+
+    # RTX 4090 D has no per-card INT8 fit: falls back to pooled class curve (card=None).
+    _, card, _ = chk.select_curve(CURVES_PER_CARD, "ada", "INT8",
+                                  "NVIDIA GeForce RTX 4090 D")
+    assert card is None
+    # Laptop 4090 falls back to pooled Ada curve (band +-23.0 pp).
+    assert _run_check(
+        tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090 Laptop GPU", 3.0, 20.0),
+        curves=CURVES_PER_CARD) == 0
+
+
+def test_regression_check_skips_non_core_batch_engine_and_decoding(tmp_path, capsys):
+    for mut, frag in (
+        (lambda r: r["workload"].__setitem__("batch_size", 32), "batch_size"),
+        (lambda r: r.__setitem__("engine", {"name": "llama.cpp", "version": "b4325"}), "engine"),
+        (lambda r: r["workload"].__setitem__("decoding", "sampling"), "decoding"),
+    ):
+        rep = _report()
+        mut(rep)
+        assert _run_check(tmp_path, rep) == 2
+        assert frag in capsys.readouterr().out
+
+    core = _report()
+    core["workload"].update({"batch_size": 1, "decoding": "greedy"})
+    core["engine"] = {"name": "transformers", "version": "4.57.6"}
+    assert _run_check(tmp_path, core) == 0
+
+
+def test_regression_check_treats_zero_measured_delta_symmetrically_cross_stack(
+        tmp_path, capsys):
+    assert _run_check(tmp_path, _ampere_nf4(0.0)) == 2
+    assert "measured dE is 0" in capsys.readouterr().out
+    assert _run_check(tmp_path, _report(de=0.0, bnb="0.43.3")) == 2
+    assert "measured dE is 0" in capsys.readouterr().out
+
+
 # --- context_length -----------------------------------------------------------
 
 def _fake_ids_tok(n_tokens):

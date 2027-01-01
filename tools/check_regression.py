@@ -25,11 +25,13 @@ comparing it with the curve is circular and would always pass.
 The published curves are fitted to legacy generation-window anchors, so it
 grades ONLY reports that declare measurement.window_class ==
 "legacy-generation-window". A decode-only report (the current default since
-schema-1.4-r13: prompt prefilled once per arm outside the sampler) is a
-different comparability class and is skipped rather than compared against
-anchors fitted under another window. A report with no window_class is also
-skipped (fail closed) -- the class must be declared, never inferred from
-window_note prose.
+schema-1.4-r13: prompt prefilled once per arm outside the sampler) or a report
+with no window_class is skipped (fail closed). Non-core workload settings
+(batch_size != 1, non-greedy decoding) and non-transformers engines are also
+skipped rather than graded against the reference curves. When curves.json
+publishes a per-card fit matching the report's GPU (e.g. RTX 4090 vs RTX 4090D
+on Ada), that card's curve, anchors and resid_std are used ahead of the pooled
+class curve.
 
 Usage:
     python tools/check_regression.py ecocompute-out/energy.json
@@ -39,15 +41,18 @@ Exit codes:
     0  within the band (same-stack magnitude check)
     1  outside the band, or the direction of the effect flips (cross-stack)
     2  cannot grade (not a measurement, no curve for this arch/precision,
-       window class is decode-only or missing, cross-stack or unknown-stack
-       magnitude)
+       window class is decode-only or missing, batch != 1, non-greedy decoding,
+       cross-engine report, unresolved cross-stack direction, or cross-stack /
+       unknown-stack magnitude)
 """
 import argparse
 import json
+import re
 import sys
 import urllib.request
 
 CURVES_URL = "https://quantenergy.tech/curves.json"
+_VARIANT_TOKENS = frozenset({"d", "ti", "super", "laptop", "mobile", "maxq"})
 
 
 def load_curves(src):
@@ -56,6 +61,73 @@ def load_curves(src):
             return json.loads(r.read().decode("utf-8"))
     with open(src) as f:
         return json.load(f)
+
+
+def _card_tokens(name):
+    """Normalized token list for GPU product matching.
+
+    Strips vendor prefixes and collapses spaced SKU suffixes ("4090 D" ->
+    "4090d", "Max-Q" -> "maxq") so NVML's "NVIDIA GeForce RTX 4090 D" matches
+    canonical key "RTX 4090D" without colliding with desktop "RTX 4090".
+    """
+    s = re.sub(r"\b(nvidia|geforce|tesla)\b", " ", str(name or "").lower())
+    s = re.sub(r"\bmax[\s-]+q\b", " maxq ", s)
+    s = re.sub(r"(\d)\s+(d|ti|super)\b", r"\1\2", s)
+    return re.findall(r"[a-z0-9]+", s)
+
+
+def _contains_subsequence(tokens, sub):
+    n = len(sub)
+    return any(tokens[i:i + n] == sub for i in range(len(tokens) - n + 1))
+
+
+def match_card(cards, gpu_name):
+    """Canonical per-card key for an NVML product name, or None.
+
+    Matches longer keys first on token boundaries and rejects unmatched
+    SKU-variant tokens (Laptop, Mobile, Max-Q, etc.) so a mobile or 4090D card
+    never falls onto a desktop RTX 4090 fit.
+    """
+    if not cards or not gpu_name:
+        return None
+    target = _card_tokens(gpu_name)
+    if not target:
+        return None
+    target_set = set(target)
+    ranked = sorted(
+        cards,
+        key=lambda c: (len(_card_tokens(c)), len("".join(_card_tokens(c)))),
+        reverse=True,
+    )
+    for card in ranked:
+        key = _card_tokens(card)
+        if not key or not _contains_subsequence(target, key):
+            continue
+        if not ((target_set - set(key)) & _VARIANT_TOKENS):
+            return card
+    return None
+
+
+def select_curve(curves, arch, prec, gpu_name=None):
+    """Return (curve, card_key, borrowed_arch) for (arch, prec, gpu_name).
+
+    Prefers a per-card fit from curves['per_card'][arch] when the reported GPU
+    matches one (e.g. RTX 4090 vs RTX 4090D on Ada), falling back to the pooled
+    class curve and finally to curves['borrow'].
+    """
+    per_card = (curves.get("per_card") or {}).get(arch) or {}
+    card = match_card(per_card, gpu_name)
+    if card and prec in (per_card.get(card) or {}):
+        return per_card[card][prec], card, None
+    curve = (curves.get("curves") or {}).get(arch, {}).get(prec)
+    if curve is not None:
+        return curve, None, None
+    borrow = (curves.get("borrow") or {}).get(arch)
+    if borrow:
+        curve = (curves.get("curves") or {}).get(borrow, {}).get(prec)
+        if curve is not None:
+            return curve, None, borrow
+    return None, None, None
 
 
 def predict(curve, n_params):
@@ -98,6 +170,27 @@ def main(argv=None):
               "      window only." % (measurement.get("window"),))
         return 2
 
+    workload = rep.get("workload") or {}
+    batch_size = workload.get("batch_size")
+    if batch_size is not None and (isinstance(batch_size, bool) or batch_size != 1):
+        print("SKIP: workload.batch_size=%r -- batch != 1 is outside the protocol core\n"
+              "      (batch_size=1) and is not graded against the published curves."
+              % (batch_size,))
+        return 2
+    decoding = workload.get("decoding")
+    if decoding is not None and decoding != "greedy":
+        print("SKIP: workload.decoding=%r -- non-greedy decoding is outside the protocol\n"
+              "      core (greedy) and is not graded against the published curves."
+              % (decoding,))
+        return 2
+    engine = rep.get("engine") or {}
+    engine_name = str(engine.get("name") or "").strip().lower()
+    if engine_name and engine_name != "transformers":
+        print("SKIP: engine.name=%r -- cross-engine runs are engine-relative and\n"
+              "      cannot be graded against the transformers reference curves."
+              % (engine.get("name"),))
+        return 2
+
     basis = res.get("basis")
     source = rep.get("measurement_source", "")
     if basis != "measured" or not source.startswith("direct-nvml"):
@@ -111,21 +204,21 @@ def main(argv=None):
         print("SKIP: no vs_fp16_energy_pct (was an FP16 baseline measured?)")
         return 2
 
-    arch = rep.get("system_under_test", {}).get("gpu_arch")
-    prec = rep.get("workload", {}).get("precision")
-    n_params = rep.get("workload", {}).get("params_b")
+    sut = rep.get("system_under_test") or {}
+    arch = sut.get("gpu_arch")
+    gpu_name = sut.get("gpu")
+    prec = workload.get("precision")
+    n_params = workload.get("params_b")
     if not (arch and prec and n_params):
         print("SKIP: report is missing gpu_arch / precision / params_b")
         return 2
 
     curves = load_curves(a.curves)
-    curve = curves.get("curves", {}).get(arch, {}).get(prec)
+    curve, card, borrow = select_curve(curves, arch, prec, gpu_name)
     if curve is None:
-        borrow = curves.get("borrow", {}).get(arch)
-        curve = curves.get("curves", {}).get(borrow, {}).get(prec) if borrow else None
-        if curve is None:
-            print("SKIP: no published %s/%s curve to check against" % (arch, prec))
-            return 2
+        print("SKIP: no published %s/%s curve to check against" % (arch, prec))
+        return 2
+    if borrow:
         print("note: %s has no measurements of its own; using the %s curve" % (arch, borrow))
 
     pred = predict(curve, n_params)
@@ -137,8 +230,9 @@ def main(argv=None):
     curve_stack = curve.get("stack") or "unknown"
     same_stack = bool(run_stack) and curve_stack != "unknown" and run_stack == curve_stack
 
-    print("%s %s %.1fB  (%s)" % (arch, prec, n_params,
-                                 rep.get("system_under_test", {}).get("gpu", "?")))
+    print("%s %s %.1fB  (%s)" % (arch, prec, n_params, gpu_name or "?"))
+    if card:
+        print("  curve      per-card %s/%s (%s)" % (arch, prec, card))
     print("  measured   dE = %+.1f %%" % de)
     print("  curve says dE = %+.1f %%   (fit resid_std %.1f)" % (pred, rstd))
     print("  stack      run bitsandbytes %s vs curve fit stack %s -> %s"
@@ -150,6 +244,20 @@ def main(argv=None):
         if pred == 0:
             print("  cannot even check direction: the curve's predicted dE is 0")
             return 2
+        if de == 0:
+            print("  cannot check direction: the measured dE is 0 (break-even)")
+            return 2
+        if same_n:
+            anchor_signs = {(-1 if x["dE"] < 0 else 1 if x["dE"] > 0 else 0)
+                            for x in same_n}
+            pred_sign = -1 if pred < 0 else 1
+            if anchor_signs != {pred_sign}:
+                print("  anchors at this size: %s"
+                      % ", ".join("%+.1f%% (%s, n=%d)" % (x["dE"], x["gpu"], x["n"])
+                                  for x in same_n))
+                print("  cannot check direction: curve (%+.1f %%) and published "
+                      "anchor(s) at this size do not agree on a nonzero sign" % pred)
+                return 2
         same_dir = (de < 0) == (pred < 0)
         print("\n  The curve was fit on bitsandbytes %s; this run used %s. Kernel\n"
               "  changes between releases move dE, so the residual is not attributable\n"
