@@ -3,6 +3,7 @@
 # energy-reporting mapping directly.
 model_name: "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
 params_b: 1.1              # billions of parameters (used for the no-GPU reference path)
+backend: "transformers"    # inference backend adapter (see docs/backends.md)
 precision: "NF4"          # FP16 | NF4 | INT8
 batch_size: 1             # 1 -> SingleStream scenario; >1 -> Offline
 gpu_arch: "auto"          # auto -> detected from the NVML device name; or set
