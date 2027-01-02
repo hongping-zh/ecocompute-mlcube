@@ -477,17 +477,16 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
             "3.2", f"decode iterations is {it!r}, protocol core is 10",
             "other counts are a 4.8 MAY and must be labelled separately"))
     # 4.3.2 arithmetic: the generation window produces
-    # tokens_per_run x iterations tokens, and results.tokens_generated is
+    # tokens_per_run per sequence per iteration. results.tokens_generated is
     # the aggregate of exactly those runs. A total that contradicts the
     # recorded counts breaks every per-token number derived from it.
+    batch = w.get("batch_size")
     tg = res.get("tokens_generated")
-    if isinstance(tpr, (int, float)) and not isinstance(tpr, bool) \
-            and isinstance(it, (int, float)) and not isinstance(it, bool) \
-            and isinstance(tg, (int, float)) and not isinstance(tg, bool) \
-            and float(tg).is_integer() and tg != tpr * it:
+    if (all(_is_num(x) for x in (tpr, it, batch, tg))
+            and float(tg).is_integer() and tg != tpr * it * batch):
         v.append(Violation(
             "3.2", f"tokens_generated is {tg!r} but tokens_per_run {tpr!r} "
-            f"x iterations {it!r} = {tpr * it!r}",
+            f"x iterations {it!r} x batch_size {batch!r} = {tpr * it * batch!r}",
             "the headline aggregates the per-run decode counts; a total "
             "that contradicts them undoes the tokens-to-energy arithmetic"))
     dec = w.get("decoding")
