@@ -1663,3 +1663,18 @@ def test_schema_1_4_reports_are_valid_and_1_3_stays_valid():
     r13["schema_version"] = "ecocompute-energy/1.3"
     verdict, viol, _ = validate.validate_report(r13, SCHEMA, "v1.1-core")
     assert verdict == "protocol-conformant", viol
+
+
+def test_batch_token_accounting_is_independent_of_core_eligibility():
+    r = _l0_report({})
+    r["workload"]["batch_size"] = 4
+    # The single-sequence total used to pass the arithmetic check.
+    _, violations, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert any("x batch_size 4 = 10240" in v for v in violations), violations
+
+    r["results"]["tokens_generated"] *= 4
+    r["results"]["total_energy_joules"] *= 4
+    verdict, violations, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid"
+    assert any("protocol core is batch 1" in v for v in violations), violations
+    assert not any("tokens_generated is" in v for v in violations), violations
